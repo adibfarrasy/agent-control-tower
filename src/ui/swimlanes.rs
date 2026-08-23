@@ -1,1 +1,188 @@
+#![allow(dead_code)]
 
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::Line;
+use ratatui::widgets::{Block, Paragraph};
+
+use crate::model::event::{SubagentState, Timestamp};
+use crate::model::session::SubagentSpan;
+
+use super::keys::{DiveFocus, UiState};
+use super::stream::StreamLine;
+use super::theme::Palette;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneRow {
+    pub id: String,
+    pub agent_type: String,
+    pub state: SubagentState,
+    pub depth: usize,
+    pub bar: String,
+    pub running: bool,
+    pub summary: Option<String>,
+}
+
+pub fn lanes(spans: &[SubagentSpan], now: Timestamp, width: usize) -> Vec<LaneRow> {
+    if spans.is_empty() || width == 0 {
+        return Vec::new();
+    }
+    let min_start = spans.iter().map(|s| s.start_ts).min().unwrap_or(now);
+    let max_end = spans
+        .iter()
+        .map(|s| s.end_ts.unwrap_or(now))
+        .max()
+        .unwrap_or(now)
+        .max(now);
+    let range = (max_end.saturating_sub(min_start)).max(1);
+    let mut out = Vec::new();
+    for span in spans {
+        let start = ((span.start_ts.saturating_sub(min_start)) * width as u64 / range) as usize;
+        let end = ((span.end_ts.unwrap_or(now).saturating_sub(min_start)) * width as u64 / range)
+            as usize;
+        let end = end.min(width.saturating_sub(1)).max(start);
+        let mut chars: Vec<char> = vec!['·'; width];
+        for slot in chars.iter_mut().take(end + 1).skip(start) {
+            *slot = '■';
+        }
+        let bar: String = chars.into_iter().collect();
+        let running = span.end_ts.is_none();
+        let depth = span.parent.is_some() as usize;
+        out.push(LaneRow {
+            id: span.id.clone(),
+            agent_type: span.agent_type.clone(),
+            state: span.state,
+            depth,
+            bar,
+            running,
+            summary: span.summary.clone(),
+        });
+    }
+    out
+}
+
+fn lane_style(running: bool, state: SubagentState, pal: &Palette) -> Style {
+    if running {
+        Style::default().fg(pal.running)
+    } else if state == SubagentState::Failed {
+        Style::default().fg(pal.failed)
+    } else {
+        Style::default().fg(pal.done)
+    }
+}
+
+pub fn render_dive(
+    frame: &mut Frame,
+    area: Rect,
+    ui: &UiState,
+    lanes_rows: &[LaneRow],
+    stream: &[StreamLine],
+    pal: &Palette,
+) {
+    let [lanes_area, stream_area, composer_area] = Layout::vertical([
+        Constraint::Length(2 + lanes_rows.len() as u16),
+        Constraint::Fill(1),
+        Constraint::Length(3),
+    ])
+    .areas(area);
+
+    let mut lane_lines: Vec<Line> =
+        vec![Line::raw("swimlanes — Ctrl+G focus").style(Style::default().fg(pal.dim))];
+    for (i, lane) in lanes_rows.iter().enumerate() {
+        let indent = "  ".repeat(lane.depth);
+        let selected = ui.dive.focus == DiveFocus::Lanes && ui.dive.lanes_sel == i;
+        let arrow = if selected { "▸" } else { " " };
+        let mut line = format!(
+            "{indent}{arrow} {name} {bar}",
+            name = lane.agent_type,
+            bar = lane.bar
+        );
+        if let Some(summary) = &lane.summary {
+            line.push_str(&format!("  {summary}"));
+        } else {
+            line.push_str("  (running)");
+        }
+        let style = if selected {
+            lane_style(lane.running, lane.state, pal).add_modifier(Modifier::BOLD)
+        } else {
+            lane_style(lane.running, lane.state, pal)
+        };
+        lane_lines.push(Line::raw(line).style(style));
+    }
+    frame.render_widget(
+        Paragraph::new(lane_lines)
+            .block(
+                Block::bordered()
+                    .title("lanes")
+                    .border_style(Style::default().fg(pal.border)),
+            )
+            .style(Style::default().fg(pal.border)),
+        lanes_area,
+    );
+
+    let stream_lines: Vec<Line> = stream
+        .iter()
+        .map(|l| super::stream::line_for(l, pal))
+        .collect();
+    frame.render_widget(
+        Paragraph::new(stream_lines)
+            .block(
+                Block::bordered()
+                    .title("stream")
+                    .border_style(Style::default().fg(pal.border)),
+            )
+            .style(Style::default().fg(pal.border)),
+        stream_area,
+    );
+
+    let composer_text = if ui.dive.focus == DiveFocus::Composer {
+        format!("› {}█", ui.composer.text)
+    } else {
+        format!("› {} (press i to type)", ui.composer.text)
+    };
+    frame.render_widget(
+        Paragraph::new(Line::raw(composer_text)).style(Style::default().fg(pal.accent)),
+        composer_area,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::event::SubagentState;
+
+    fn span(id: &str, start: Timestamp, end: Option<Timestamp>, running: bool) -> SubagentSpan {
+        SubagentSpan {
+            id: id.into(),
+            parent: None,
+            agent_type: "general-purpose".into(),
+            state: if running {
+                SubagentState::Running
+            } else {
+                SubagentState::Merged
+            },
+            start_ts: start,
+            end_ts: end,
+            summary: if running { None } else { Some("ok".into()) },
+        }
+    }
+
+    #[test]
+    fn running_lane_has_no_end() {
+        let spans = vec![span("t1", 0, None, true)];
+        let lanes = lanes(&spans, 100, 20);
+        assert_eq!(lanes.len(), 1);
+        assert!(lanes[0].running);
+        assert!(lanes[0].summary.is_none());
+        assert!(lanes[0].bar.contains('■'));
+    }
+
+    #[test]
+    fn merged_lane_has_summary() {
+        let spans = vec![span("t1", 0, Some(50), false)];
+        let lanes = lanes(&spans, 100, 20);
+        assert!(!lanes[0].running);
+        assert_eq!(lanes[0].summary.as_deref(), Some("ok"));
+    }
+}

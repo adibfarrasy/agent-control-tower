@@ -18,10 +18,11 @@ cargo run
 
 ## Keys
 
-- `↑`/`↓` navigate, `Enter` dive into a session (review card dives too)
-- `b` bookmark (One-off → Working), Cmd/Ctrl+D archive / unarchive
+- `j`/`k` or `↑`/`↓` navigate, `Enter` dive into a session (review card dives too)
+- `n` new session — modal asks for the context directory (Tab switches prompt/dir, `↑`/`↓`/`j`/`k` cycle dir matches)
+- `b` bookmark/unbookmark (One-off → Working), Cmd/Ctrl+D archive / unarchive
 - `1`/`2`/`3` collapse Working / One-off / Archive
-- `i` composer, `Tab` switch session, `q` quit
+- `/` filter sessions, `i` composer, `Tab` switch session, `?` help, `q` quit
 - Dive: `Ctrl+G` swimlanes, `i` composer, `h` handoff, `Esc` back
 
 ## Config

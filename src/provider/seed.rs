@@ -111,6 +111,23 @@ fn seed_busy(store: &mut Store, now: Timestamp, hour: Timestamp) -> std::io::Res
         session: "s3".into(),
         ts: now - 600_000,
     })?;
+    // s4: OneOff, no card, finished
+    store.append(Event::SessionCreated {
+        session: "s4".into(),
+        name: "scrub test data".into(),
+        dir: "/work/tests".into(),
+        ts: now - 3 * hour,
+    })?;
+    store.append(Event::User {
+        session: "s4".into(),
+        text: "remove stale fixtures".into(),
+        ts: now - 3 * hour,
+    })?;
+    store.append(Event::Result {
+        session: "s4".into(),
+        text: "done".into(),
+        ts: now - 2 * hour,
+    })?;
     Ok(())
 }
 
@@ -150,7 +167,7 @@ mod tests {
         let mut store = temp_store();
         seed(&mut store, Scenario::Busy).unwrap();
         let snap = project(store.all(), now_ms());
-        assert_eq!(snap.sessions.len(), 3);
+        assert_eq!(snap.sessions.len(), 4);
         let kinds: Vec<SessionKind> = snap.sessions.iter().map(|s| s.kind).collect();
         assert!(kinds.contains(&SessionKind::Working));
         assert!(kinds.contains(&SessionKind::OneOff));

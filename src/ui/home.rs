@@ -10,7 +10,7 @@ use crate::model::event::{Risk, SessionId, Timestamp};
 use crate::model::session::{Snapshot, elapsed_label};
 
 use super::deck::deck_lines;
-use super::keys::{HomeFocus, RowRef, SectionKind, Sections, UiState};
+use super::keys::{FormField, HomeFocus, RowRef, SectionKind, Sections, UiState};
 use super::theme::Palette;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,6 +27,7 @@ pub struct CardRow {
 pub struct SessionRow {
     pub session: SessionId,
     pub name: String,
+    pub dir: String,
     pub summary: String,
     pub elapsed: String,
 }
@@ -74,6 +75,7 @@ pub fn build_view(snap: &Snapshot, now: Timestamp) -> HomeView {
         let row = SessionRow {
             session: s.id.clone(),
             name: s.name.clone(),
+            dir: s.dir.clone(),
             summary: latest_summary(snap, &s.id),
             elapsed: elapsed_label(s.last_activity, now),
         };
@@ -86,10 +88,20 @@ pub fn build_view(snap: &Snapshot, now: Timestamp) -> HomeView {
     view
 }
 
-pub fn visible_rows(view: &HomeView, collapsed: &Sections) -> Vec<RowRef> {
+fn matches_filter(filter: &str, fields: &[&str]) -> bool {
+    if filter.is_empty() {
+        return true;
+    }
+    let f = filter.to_lowercase();
+    fields.iter().any(|s| s.to_lowercase().contains(&f))
+}
+
+pub fn visible_rows(view: &HomeView, collapsed: &Sections, filter: &str) -> Vec<RowRef> {
     let mut rows = Vec::new();
-    // The deck is one selectable row: the front card. Enter on it hands off.
-    if let Some(card) = view.cards.first() {
+    // The deck is one selectable row: the front card. Enter on it dives in.
+    if let Some(card) = view.cards.first()
+        && matches_filter(filter, &[&card.name, &card.action, &card.dir])
+    {
         rows.push(RowRef {
             session: card.session.clone(),
             section: SectionKind::Deck,
@@ -97,26 +109,32 @@ pub fn visible_rows(view: &HomeView, collapsed: &Sections) -> Vec<RowRef> {
     }
     if !collapsed.working {
         for r in &view.working {
-            rows.push(RowRef {
-                session: r.session.clone(),
-                section: SectionKind::Working,
-            });
+            if matches_filter(filter, &[&r.name, &r.summary, &r.dir]) {
+                rows.push(RowRef {
+                    session: r.session.clone(),
+                    section: SectionKind::Working,
+                });
+            }
         }
     }
     if !collapsed.oneoff {
         for r in &view.oneoff {
-            rows.push(RowRef {
-                session: r.session.clone(),
-                section: SectionKind::OneOff,
-            });
+            if matches_filter(filter, &[&r.name, &r.summary, &r.dir]) {
+                rows.push(RowRef {
+                    session: r.session.clone(),
+                    section: SectionKind::OneOff,
+                });
+            }
         }
     }
     if !collapsed.archive {
         for r in &view.archive {
-            rows.push(RowRef {
-                session: r.session.clone(),
-                section: SectionKind::Archive,
-            });
+            if matches_filter(filter, &[&r.name, &r.summary, &r.dir]) {
+                rows.push(RowRef {
+                    session: r.session.clone(),
+                    section: SectionKind::Archive,
+                });
+            }
         }
     }
     rows
@@ -222,10 +240,133 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
         .block(Block::bordered().border_style(Style::default().fg(pal.border)));
     frame.render_widget(p, body);
 
-    let hint = "↑↓ navigate · Enter dive · b bookmark/unbookmark · Cmd/Ctrl+D archive · 1/2/3 collapse · i type · Tab switch · q quit";
+    let footer_text = if ui.home.focus == HomeFocus::Filter {
+        format!("/{}█", ui.home.filter)
+    } else {
+        "? help".to_string()
+    };
     frame.render_widget(
-        Paragraph::new(hint).style(Style::default().fg(pal.dim)),
+        Paragraph::new(footer_text).style(Style::default().fg(pal.accent)),
         footer,
+    );
+}
+
+pub fn render_form(frame: &mut Frame, area: Rect, ui: &UiState, pal: &Palette) {
+    let prompt_line = if ui.form.field == FormField::Prompt {
+        format!("prompt    › {}{}", ui.form.prompt, "█")
+    } else {
+        format!("prompt    › {}", ui.form.prompt)
+    };
+    let dir_line = if ui.form.field == FormField::Dir {
+        format!("directory › {}{}", ui.form.dir, "█")
+    } else {
+        format!("directory › {}", ui.form.dir)
+    };
+    let mut lines = vec![
+        Line::raw(prompt_line).style(if ui.form.field == FormField::Prompt {
+            Style::default().fg(pal.accent)
+        } else {
+            Style::default().fg(pal.border)
+        }),
+        Line::raw(dir_line).style(if ui.form.field == FormField::Dir {
+            Style::default().fg(pal.accent)
+        } else {
+            Style::default().fg(pal.border)
+        }),
+    ];
+    for (i, c) in ui.form.candidates.iter().enumerate().take(8) {
+        let mark = if i == ui.form.cand_idx { "▸" } else { " " };
+        lines.push(
+            Line::raw(format!("   {mark} {c}")).style(if i == ui.form.cand_idx {
+                Style::default().fg(pal.accent)
+            } else {
+                Style::default().fg(pal.dim)
+            }),
+        );
+    }
+    if let Some(err) = &ui.form.error {
+        lines.push(Line::raw(format!("   ✗ {err}")).style(Style::default().fg(pal.danger)));
+    }
+    lines.push(
+        Line::raw("   Tab switch field · ↑↓/j/k cycle dir · Enter spawn · Esc cancel")
+            .style(Style::default().fg(pal.dim)),
+    );
+    let para = Paragraph::new(lines).block(
+        Block::bordered()
+            .title(" new session ")
+            .border_style(Style::default().fg(pal.accent)),
+    );
+    frame.render_widget(para, area);
+}
+
+pub fn render_help(frame: &mut Frame, area: Rect, pal: &Palette) {
+    let lines: Vec<Line> = [
+        ("Agent Control Tower — help", Modifier::BOLD, pal.accent),
+        ("", Modifier::empty(), pal.border),
+        ("Home", Modifier::BOLD, pal.accent),
+        (
+            "  j/k or ↑/↓ navigate        Enter dive into session",
+            Modifier::empty(),
+            pal.border,
+        ),
+        (
+            "  b bookmark/unbookmark      Cmd/Ctrl+D archive/unarchive",
+            Modifier::empty(),
+            pal.border,
+        ),
+        (
+            "  r review later (on card)   1/2/3 collapse sections",
+            Modifier::empty(),
+            pal.border,
+        ),
+        (
+            "  n new session (pick dir)   / filter sessions",
+            Modifier::empty(),
+            pal.border,
+        ),
+        (
+            "  i composer (type a task)   Tab switch session",
+            Modifier::empty(),
+            pal.border,
+        ),
+        ("  ? help        q quit", Modifier::empty(), pal.border),
+        ("", Modifier::empty(), pal.border),
+        ("Dive", Modifier::BOLD, pal.accent),
+        (
+            "  Ctrl+G swimlanes  j/k navigate lanes  Enter branch evidence",
+            Modifier::empty(),
+            pal.border,
+        ),
+        (
+            "  i composer (headless follow-up)  h handoff to terminal  Esc back",
+            Modifier::empty(),
+            pal.border,
+        ),
+        ("", Modifier::empty(), pal.border),
+        ("New session form", Modifier::BOLD, pal.accent),
+        (
+            "  Tab switch prompt/dir   ↑↓/j/k cycle dir matches   Enter spawn   Esc cancel",
+            Modifier::empty(),
+            pal.border,
+        ),
+        ("", Modifier::empty(), pal.border),
+        ("? or Esc to close", Modifier::empty(), pal.dim),
+    ]
+    .into_iter()
+    .map(|(text, modifier, color)| {
+        Line::styled(
+            text.to_string(),
+            Style::default().fg(color).add_modifier(modifier),
+        )
+    })
+    .collect();
+    frame.render_widget(
+        Paragraph::new(lines).block(
+            Block::bordered()
+                .title("help")
+                .border_style(Style::default().fg(pal.border)),
+        ),
+        area,
     );
 }
 
@@ -245,8 +386,9 @@ mod tests {
     use crate::model::store::Store;
     use crate::provider::seed::{Scenario, seed};
 
-    fn busy_snap() -> Snapshot {
-        let path = std::env::temp_dir().join(format!("act-home-{}.jsonl", std::process::id()));
+    fn busy_snap(name: &str) -> Snapshot {
+        let path =
+            std::env::temp_dir().join(format!("act-home-{}-{}.jsonl", name, std::process::id()));
         let _ = std::fs::remove_file(&path);
         let mut store = Store::open(&path).unwrap();
         seed(&mut store, Scenario::Busy).unwrap();
@@ -255,7 +397,7 @@ mod tests {
 
     #[test]
     fn busy_view_orders_sections() {
-        let snap = busy_snap();
+        let snap = busy_snap("orders");
         let view = build_view(&snap, now_ms());
         assert_eq!(view.cards.len(), 1);
         assert!(!view.working.is_empty());
@@ -265,7 +407,7 @@ mod tests {
 
     #[test]
     fn card_session_not_duplicated_in_lists() {
-        let snap = busy_snap();
+        let snap = busy_snap("nodupe");
         let view = build_view(&snap, now_ms());
         let card_session = &view.cards[0].session;
         assert!(!view.oneoff.iter().any(|r| &r.session == card_session));
@@ -275,18 +417,50 @@ mod tests {
 
     #[test]
     fn collapsed_hides_rows() {
-        let snap = busy_snap();
+        let snap = busy_snap("collapsed");
         let view = build_view(&snap, now_ms());
         let mut collapsed = Sections::default();
         collapsed.archive = true;
-        let rows = visible_rows(&view, &collapsed);
+        let rows = visible_rows(&view, &collapsed, "");
         assert!(!rows.iter().any(|r| r.section == SectionKind::Archive));
         assert!(rows.iter().any(|r| r.section == SectionKind::Working));
     }
 
     #[test]
+    fn filter_narrows_rows() {
+        let snap = busy_snap("filter");
+        let view = build_view(&snap, now_ms());
+        let rows = visible_rows(&view, &Sections::default(), "readme");
+        assert!(!rows.is_empty());
+        assert!(rows.iter().all(|r| {
+            let name = match r.section {
+                SectionKind::Deck => view.cards[0].name.clone(),
+                SectionKind::Working => view
+                    .working
+                    .iter()
+                    .find(|x| x.session == r.session)
+                    .map(|x| x.name.clone())
+                    .unwrap_or_default(),
+                SectionKind::OneOff => view
+                    .oneoff
+                    .iter()
+                    .find(|x| x.session == r.session)
+                    .map(|x| x.name.clone())
+                    .unwrap_or_default(),
+                SectionKind::Archive => view
+                    .archive
+                    .iter()
+                    .find(|x| x.session == r.session)
+                    .map(|x| x.name.clone())
+                    .unwrap_or_default(),
+            };
+            name.to_lowercase().contains("readme")
+        }));
+    }
+
+    #[test]
     fn render_draws_sections() {
-        let snap = busy_snap();
+        let snap = busy_snap("render");
         let view = build_view(&snap, now_ms());
         let ui = super::super::keys::new_ui_state();
         let backend = ratatui::backend::TestBackend::new(80, 40);
@@ -314,5 +488,30 @@ mod tests {
         assert!(joined.contains("Working"));
         assert!(joined.contains("One-off"));
         assert!(joined.contains("Archive"));
+    }
+
+    #[test]
+    fn render_form_shows_dir_field() {
+        let mut ui = super::super::keys::new_ui_state();
+        ui.screen = super::super::keys::Screen::Form;
+        ui.form.field = FormField::Dir;
+        ui.form.dir = "/work".into();
+        let backend = ratatui::backend::TestBackend::new(60, 20);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| {
+                render_form(frame, frame.area(), &ui, &super::super::theme::palette());
+            })
+            .unwrap();
+        let rows: Vec<String> = terminal
+            .backend()
+            .buffer()
+            .content
+            .chunks(60)
+            .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
+            .collect();
+        let joined = rows.join("\n");
+        assert!(joined.contains("directory"));
+        assert!(joined.contains("/work"));
     }
 }

@@ -25,6 +25,13 @@ pub struct ComposerState {
     pub pos: usize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FormField {
+    #[default]
+    Prompt,
+    Dir,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FormState {
     pub prompt: String,
@@ -32,6 +39,7 @@ pub struct FormState {
     pub candidates: Vec<String>,
     pub cand_idx: usize,
     pub error: Option<String>,
+    pub field: FormField,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +74,7 @@ pub enum HomeFocus {
     Composer,
     Form,
     Switcher,
+    Filter,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -74,6 +83,7 @@ pub struct HomeState {
     pub cursor: usize,
     pub collapsed: Sections,
     pub switcher_cursor: usize,
+    pub filter: String,
 }
 
 impl Default for HomeState {
@@ -83,6 +93,7 @@ impl Default for HomeState {
             cursor: 0,
             collapsed: Sections::default(),
             switcher_cursor: 0,
+            filter: String::new(),
         }
     }
 }
@@ -93,6 +104,7 @@ pub enum Screen {
     Dive,
     Form,
     Switcher,
+    Help,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,8 +254,20 @@ pub fn handle_key(ui: &mut UiState, event: &KeyEvent, ctx: &Ctx) -> Effect {
     match ui.screen {
         Screen::Form => handle_form(ui, &key),
         Screen::Switcher => handle_switcher(ui, &key, ctx),
+        Screen::Help => handle_help(ui, &key),
         Screen::Dive => handle_dive(ui, &key, ctx),
         Screen::Home => handle_home(ui, &key, ctx),
+    }
+}
+
+fn handle_help(ui: &mut UiState, key: &Key) -> Effect {
+    match key {
+        Key::Esc | Key::Char('?') | Key::Char('q') => {
+            ui.screen = Screen::Home;
+            ui.home.focus = HomeFocus::List;
+            Effect::None
+        }
+        _ => Effect::None,
     }
 }
 
@@ -269,20 +293,44 @@ fn handle_home(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 Effect::None
             }
         },
+        HomeFocus::Filter => handle_home_filter(ui, key),
         HomeFocus::Form => Effect::None,
         HomeFocus::Switcher => Effect::None,
         HomeFocus::List => handle_home_list(ui, key, ctx),
     }
 }
 
+fn handle_home_filter(ui: &mut UiState, key: &Key) -> Effect {
+    match key {
+        Key::Char(c) if *c != '\0' => {
+            ui.home.filter.push(*c);
+            Effect::None
+        }
+        Key::Backspace => {
+            ui.home.filter.pop();
+            Effect::None
+        }
+        Key::Enter => {
+            ui.home.focus = HomeFocus::List;
+            Effect::None
+        }
+        Key::Esc => {
+            ui.home.filter.clear();
+            ui.home.focus = HomeFocus::List;
+            Effect::None
+        }
+        _ => Effect::None,
+    }
+}
+
 fn handle_home_list(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
     let n = ctx.rows.len();
     match key {
-        Key::Up => {
+        Key::Up | Key::Char('k') => {
             ui.home.cursor = ui.home.cursor.saturating_sub(1);
             Effect::None
         }
-        Key::Down => {
+        Key::Down | Key::Char('j') => {
             if n > 0 && ui.home.cursor + 1 < n {
                 ui.home.cursor += 1;
             }
@@ -327,6 +375,15 @@ fn handle_home_list(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
         Key::Char('2') => Effect::ToggleSection(SectionKind::OneOff),
         Key::Char('3') => Effect::ToggleSection(SectionKind::Archive),
         Key::Char('q') => Effect::Quit,
+        Key::Char('n') => Effect::OpenForm,
+        Key::Char('/') => {
+            ui.home.focus = HomeFocus::Filter;
+            Effect::None
+        }
+        Key::Char('?') => {
+            ui.screen = Screen::Help;
+            Effect::None
+        }
         Key::Char('i') => {
             ui.home.focus = HomeFocus::Composer;
             Effect::None
@@ -355,11 +412,11 @@ fn handle_switcher(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
     let sessions = ctx.working.iter().chain(ctx.oneoff.iter());
     let count = sessions.clone().count();
     match key {
-        Key::Up => {
+        Key::Up | Key::Char('k') => {
             ui.home.switcher_cursor = ui.home.switcher_cursor.saturating_sub(1);
             Effect::None
         }
-        Key::Down => {
+        Key::Down | Key::Char('j') => {
             if count > 0 && ui.home.switcher_cursor + 1 < count {
                 ui.home.switcher_cursor += 1;
             }
@@ -406,11 +463,11 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
             }
         },
         DiveFocus::Lanes => match key {
-            Key::Up => {
+            Key::Up | Key::Char('k') => {
                 ui.dive.lanes_sel = ui.dive.lanes_sel.saturating_sub(1);
                 Effect::None
             }
-            Key::Down => {
+            Key::Down | Key::Char('j') => {
                 if !ctx.dive_lanes.is_empty() && ui.dive.lanes_sel + 1 < ctx.dive_lanes.len() {
                     ui.dive.lanes_sel += 1;
                 }
@@ -440,6 +497,10 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 Effect::None
             }
             Key::Char('h') => Effect::Handoff(session),
+            Key::Char('?') => {
+                ui.screen = Screen::Help;
+                Effect::None
+            }
             Key::Esc => {
                 ui.screen = Screen::Home;
                 ui.home.focus = HomeFocus::List;
@@ -470,33 +531,50 @@ fn handle_form(ui: &mut UiState, key: &Key) -> Effect {
         }
         Key::Esc => {
             ui.screen = Screen::Home;
-            ui.home.focus = HomeFocus::Composer;
+            ui.home.focus = HomeFocus::List;
             Effect::None
         }
-        Key::Tab | Key::Down => {
-            if !ui.form.candidates.is_empty() {
-                ui.form.cand_idx = (ui.form.cand_idx + 1) % ui.form.candidates.len();
-            }
+        Key::Tab => {
+            ui.form.field = match ui.form.field {
+                FormField::Prompt => FormField::Dir,
+                FormField::Dir => FormField::Prompt,
+            };
             Effect::None
         }
-        Key::Up => {
-            if !ui.form.candidates.is_empty() {
-                ui.form.cand_idx =
-                    (ui.form.cand_idx + ui.form.candidates.len() - 1) % ui.form.candidates.len();
+        Key::Up | Key::Down => {
+            if ui.form.field == FormField::Dir && !ui.form.candidates.is_empty() {
+                let n = ui.form.candidates.len();
+                ui.form.cand_idx = if matches!(key, Key::Down) {
+                    (ui.form.cand_idx + 1) % n
+                } else {
+                    (ui.form.cand_idx + n - 1) % n
+                };
             }
             Effect::None
         }
         Key::Backspace => {
-            ui.form.dir.pop();
-            ui.form.candidates = crate::ui::complete::candidates(&ui.form.dir);
-            ui.form.cand_idx = 0;
+            match ui.form.field {
+                FormField::Prompt => {
+                    ui.form.prompt.pop();
+                }
+                FormField::Dir => {
+                    ui.form.dir.pop();
+                    ui.form.candidates = crate::ui::complete::candidates(&ui.form.dir);
+                    ui.form.cand_idx = 0;
+                }
+            }
             ui.form.error = None;
             Effect::None
         }
         Key::Char(c) if *c != '\0' => {
-            ui.form.dir.push(*c);
-            ui.form.candidates = crate::ui::complete::candidates(&ui.form.dir);
-            ui.form.cand_idx = 0;
+            match ui.form.field {
+                FormField::Prompt => ui.form.prompt.push(*c),
+                FormField::Dir => {
+                    ui.form.dir.push(*c);
+                    ui.form.candidates = crate::ui::complete::candidates(&ui.form.dir);
+                    ui.form.cand_idx = 0;
+                }
+            }
             ui.form.error = None;
             Effect::None
         }
@@ -655,5 +733,73 @@ mod tests {
             &ctx(),
         );
         assert_eq!(release, Effect::None);
+    }
+
+    #[test]
+    fn vim_jk_moves_cursor() {
+        let mut ui = new_ui_state();
+        let j = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('j'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert_eq!(j, Effect::None);
+        assert_eq!(ui.home.cursor, 1);
+        let k = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('k'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert_eq!(k, Effect::None);
+        assert_eq!(ui.home.cursor, 0);
+    }
+
+    #[test]
+    fn slash_focuses_filter() {
+        let mut ui = new_ui_state();
+        let effect = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('/'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert_eq!(effect, Effect::None);
+        assert_eq!(ui.home.focus, HomeFocus::Filter);
+        let c = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('a'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert_eq!(c, Effect::None);
+        assert_eq!(ui.home.filter, "a");
+        let esc = handle_key(&mut ui, &key(KeyCode::Esc, KeyModifiers::NONE), &ctx());
+        assert_eq!(esc, Effect::None);
+        assert_eq!(ui.home.focus, HomeFocus::List);
+        assert_eq!(ui.home.filter, "");
+    }
+
+    #[test]
+    fn question_opens_help() {
+        let mut ui = new_ui_state();
+        let effect = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('?'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert_eq!(effect, Effect::None);
+        assert_eq!(ui.screen, Screen::Help);
+        let esc = handle_key(&mut ui, &key(KeyCode::Esc, KeyModifiers::NONE), &ctx());
+        assert_eq!(esc, Effect::None);
+        assert_eq!(ui.screen, Screen::Home);
+    }
+
+    #[test]
+    fn n_opens_new_session_form() {
+        let mut ui = new_ui_state();
+        let effect = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('n'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert!(matches!(effect, Effect::OpenForm));
     }
 }

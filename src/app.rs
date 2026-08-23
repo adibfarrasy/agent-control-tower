@@ -18,8 +18,8 @@ use crate::provider::{Ingest, Provider};
 use crate::ui::complete;
 use crate::ui::home::{build_view, render_home, visible_rows};
 use crate::ui::keys::{
-    Ctx, DiveFocus, Effect, HomeFocus, Screen, SectionKind, UiState, handle_key, is_archive_key,
-    new_ui_state,
+    Ctx, DiveFocus, Effect, FormField, HomeFocus, Screen, SectionKind, UiState, handle_key,
+    is_archive_key, new_ui_state,
 };
 use crate::ui::stream::stream_lines;
 use crate::ui::swimlanes::{lanes, render_dive};
@@ -132,6 +132,8 @@ impl App {
                 let now = now_ms();
                 let view = build_view(&snap, now);
                 match self.ui.screen {
+                    Screen::Form => crate::ui::home::render_form(frame, area, &self.ui, &palette()),
+                    Screen::Help => crate::ui::home::render_help(frame, area, &palette()),
                     Screen::Dive => {
                         let Some(sid) = self.ui.dive_session.clone() else {
                             return;
@@ -164,7 +166,16 @@ impl App {
                     }
                     let effect = {
                         let ctx = self.refresh_ctx();
-                        handle_key(&mut self.ui, &key, &ctx)
+                        let effect = handle_key(&mut self.ui, &key, &ctx);
+                        if self.ui.home.focus == HomeFocus::List {
+                            let n = ctx.rows.len();
+                            self.ui.home.cursor = if n == 0 {
+                                0
+                            } else {
+                                self.ui.home.cursor.min(n - 1)
+                            };
+                        }
+                        effect
                     };
                     self.apply_effect(effect)?;
                     if self.stop.load(Ordering::Relaxed) {
@@ -227,7 +238,7 @@ impl App {
         let snap = self.snapshot();
         let now = now_ms();
         let view = build_view(&snap, now);
-        let rows = visible_rows(&view, &self.ui.home.collapsed);
+        let rows = visible_rows(&view, &self.ui.home.collapsed, &self.ui.home.filter);
         let cards: Vec<SessionId> = view.cards.iter().map(|c| c.session.clone()).collect();
         let working: Vec<SessionId> = view.working.iter().map(|r| r.session.clone()).collect();
         let oneoff: Vec<SessionId> = view.oneoff.iter().map(|r| r.session.clone()).collect();
@@ -379,6 +390,7 @@ impl App {
             Effect::OpenForm => {
                 self.ui.screen = Screen::Form;
                 self.ui.home.focus = HomeFocus::Form;
+                self.ui.form.field = FormField::Dir;
                 self.ui.form.prompt = self.ui.composer.text.clone();
                 self.ui.form.dir.clear();
                 self.ui.form.candidates = complete::candidates("");
@@ -516,5 +528,15 @@ mod tests {
         a.apply_effect(Effect::ReviewLater("s2".into())).unwrap();
         let snap = a.snapshot();
         assert!(snap.review_cards.is_empty());
+    }
+
+    #[test]
+    fn open_form_focuses_dir_field() {
+        let mut a = app();
+        a.ui.composer.text = "audit logs".into();
+        a.apply_effect(Effect::OpenForm).unwrap();
+        assert_eq!(a.ui.screen, Screen::Form);
+        assert_eq!(a.ui.form.field, FormField::Dir);
+        assert_eq!(a.ui.form.prompt, "audit logs");
     }
 }

@@ -1,1 +1,612 @@
+#![allow(dead_code)]
 
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+use crate::model::event::SessionId;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SectionKind {
+    Deck,
+    Working,
+    OneOff,
+    Archive,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Sections {
+    pub working: bool,
+    pub oneoff: bool,
+    pub archive: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ComposerState {
+    pub text: String,
+    pub pos: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct FormState {
+    pub prompt: String,
+    pub dir: String,
+    pub candidates: Vec<String>,
+    pub cand_idx: usize,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DiveFocus {
+    Stream,
+    Lanes,
+    Composer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiveState {
+    pub focus: DiveFocus,
+    pub lanes_sel: usize,
+    pub lanes_scroll: usize,
+    pub branch: Option<String>,
+}
+
+impl Default for DiveState {
+    fn default() -> Self {
+        Self {
+            focus: DiveFocus::Stream,
+            lanes_sel: 0,
+            lanes_scroll: 0,
+            branch: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HomeFocus {
+    List,
+    Composer,
+    Form,
+    Switcher,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HomeState {
+    pub focus: HomeFocus,
+    pub cursor: usize,
+    pub collapsed: Sections,
+    pub switcher_cursor: usize,
+}
+
+impl Default for HomeState {
+    fn default() -> Self {
+        Self {
+            focus: HomeFocus::List,
+            cursor: 0,
+            collapsed: Sections::default(),
+            switcher_cursor: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Screen {
+    Home,
+    Dive,
+    Form,
+    Switcher,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiState {
+    pub screen: Screen,
+    pub home: HomeState,
+    pub dive: DiveState,
+    pub dive_session: Option<SessionId>,
+    pub composer: ComposerState,
+    pub form: FormState,
+    pub toast: Option<String>,
+}
+
+pub fn new_ui_state() -> UiState {
+    UiState {
+        screen: Screen::Home,
+        home: HomeState::default(),
+        dive: DiveState::default(),
+        dive_session: None,
+        composer: ComposerState::default(),
+        form: FormState::default(),
+        toast: None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RowRef {
+    pub session: SessionId,
+    pub section: SectionKind,
+}
+
+#[derive(Debug, Clone)]
+pub struct Ctx {
+    pub rows: Vec<RowRef>,
+    pub working: Vec<SessionId>,
+    pub oneoff: Vec<SessionId>,
+    pub archive: Vec<SessionId>,
+    pub cards: Vec<SessionId>,
+    pub dive_session: Option<SessionId>,
+    pub dive_lanes: Vec<String>,
+    pub dive_has_review: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    None,
+    Quit,
+    Toast(String),
+    ClearToast,
+    Archive(SessionId),
+    Unarchive(SessionId),
+    ToggleBookmark(SessionId),
+    ToggleSection(SectionKind),
+    EnterSession(SessionId),
+    Handoff(SessionId),
+    ReviewLater(SessionId),
+    OpenForm,
+    Spawn { prompt: String, dir: String },
+    FollowUp { session: SessionId, prompt: String },
+    DiveBranch(String),
+    FocusLanes,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Key {
+    Char(char),
+    Enter,
+    Esc,
+    Tab,
+    Up,
+    Down,
+    Left,
+    Right,
+    PageUp,
+    PageDown,
+    Backspace,
+    Ctrl(char),
+    Super(char),
+    Alt(char),
+}
+
+pub fn normalize(key: &KeyEvent) -> Key {
+    let mods = key.modifiers;
+    let ctrl = mods.contains(KeyModifiers::CONTROL);
+    let sup = mods.contains(KeyModifiers::SUPER);
+    let alt = mods.contains(KeyModifiers::ALT);
+    match key.code {
+        KeyCode::Enter => Key::Enter,
+        KeyCode::Esc => Key::Esc,
+        KeyCode::Backspace => Key::Backspace,
+        KeyCode::Tab => Key::Tab,
+        KeyCode::Up => Key::Up,
+        KeyCode::Down => Key::Down,
+        KeyCode::Left => Key::Left,
+        KeyCode::Right => Key::Right,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
+        KeyCode::Char(c) => {
+            if ctrl {
+                Key::Ctrl(c)
+            } else if sup {
+                Key::Super(c)
+            } else if alt {
+                Key::Alt(c)
+            } else {
+                Key::Char(c)
+            }
+        }
+        _ => Key::Char('\0'),
+    }
+}
+
+pub fn is_archive_key(key: &KeyEvent, archive_both: bool) -> bool {
+    key.code == KeyCode::Char('d')
+        && (key.modifiers.contains(KeyModifiers::SUPER)
+            || key.modifiers.contains(KeyModifiers::CONTROL))
+        && (archive_both || key.modifiers.contains(KeyModifiers::SUPER))
+}
+
+fn edit(state: &mut ComposerState, key: &Key) {
+    match key {
+        Key::Char(c) if *c != '\0' => {
+            state.text.insert(state.pos, *c);
+            state.pos += 1;
+        }
+        Key::Backspace => {
+            if state.pos > 0 {
+                state.text.remove(state.pos - 1);
+                state.pos -= 1;
+            }
+        }
+        Key::Left => {
+            state.pos = state.pos.saturating_sub(1);
+        }
+        Key::Right => {
+            state.pos = (state.pos + 1).min(state.text.chars().count());
+        }
+        _ => {}
+    }
+}
+
+pub fn handle_key(ui: &mut UiState, event: &KeyEvent, ctx: &Ctx) -> Effect {
+    let key = normalize(event);
+    match ui.screen {
+        Screen::Form => handle_form(ui, &key),
+        Screen::Switcher => handle_switcher(ui, &key, ctx),
+        Screen::Dive => handle_dive(ui, &key, ctx),
+        Screen::Home => handle_home(ui, &key, ctx),
+    }
+}
+
+fn handle_home(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
+    match ui.home.focus {
+        HomeFocus::Composer => match key {
+            Key::Enter => {
+                ui.screen = Screen::Form;
+                ui.form.prompt = ui.composer.text.clone();
+                Effect::OpenForm
+            }
+            Key::Esc => {
+                ui.home.focus = HomeFocus::List;
+                Effect::None
+            }
+            Key::Tab => {
+                ui.screen = Screen::Switcher;
+                ui.home.focus = HomeFocus::Switcher;
+                Effect::None
+            }
+            k => {
+                edit(&mut ui.composer, k);
+                Effect::None
+            }
+        },
+        HomeFocus::Form => Effect::None,
+        HomeFocus::Switcher => Effect::None,
+        HomeFocus::List => handle_home_list(ui, key, ctx),
+    }
+}
+
+fn handle_home_list(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
+    let n = ctx.rows.len();
+    match key {
+        Key::Up => {
+            ui.home.cursor = ui.home.cursor.saturating_sub(1);
+            Effect::None
+        }
+        Key::Down => {
+            if n > 0 && ui.home.cursor + 1 < n {
+                ui.home.cursor += 1;
+            }
+            Effect::None
+        }
+        Key::Enter => {
+            let Some(row) = ctx.rows.get(ui.home.cursor) else {
+                return Effect::None;
+            };
+            match row.section {
+                SectionKind::Deck => Effect::Handoff(row.session.clone()),
+                SectionKind::Working | SectionKind::OneOff => {
+                    Effect::EnterSession(row.session.clone())
+                }
+                SectionKind::Archive => Effect::Toast("archived — Cmd+D to restore".into()),
+            }
+        }
+        Key::Char('b') => {
+            let Some(row) = ctx.rows.get(ui.home.cursor) else {
+                return Effect::None;
+            };
+            match row.section {
+                SectionKind::Working | SectionKind::OneOff => {
+                    Effect::ToggleBookmark(row.session.clone())
+                }
+                _ => Effect::None,
+            }
+        }
+        Key::Char('r') => {
+            let Some(row) = ctx.rows.get(ui.home.cursor) else {
+                return Effect::None;
+            };
+            if row.section == SectionKind::Deck {
+                Effect::ReviewLater(row.session.clone())
+            } else {
+                Effect::None
+            }
+        }
+        Key::Char('1') => Effect::ToggleSection(SectionKind::Working),
+        Key::Char('2') => Effect::ToggleSection(SectionKind::OneOff),
+        Key::Char('3') => Effect::ToggleSection(SectionKind::Archive),
+        Key::Char('q') => Effect::Quit,
+        Key::Char('i') => {
+            ui.home.focus = HomeFocus::Composer;
+            Effect::None
+        }
+        Key::Tab => {
+            ui.screen = Screen::Switcher;
+            ui.home.focus = HomeFocus::Switcher;
+            Effect::None
+        }
+        Key::Ctrl('c') => Effect::Quit,
+        Key::Super('d') | Key::Ctrl('d') => {
+            let Some(row) = ctx.rows.get(ui.home.cursor) else {
+                return Effect::None;
+            };
+            match row.section {
+                SectionKind::Working | SectionKind::OneOff => Effect::Archive(row.session.clone()),
+                SectionKind::Archive => Effect::Unarchive(row.session.clone()),
+                SectionKind::Deck => Effect::None,
+            }
+        }
+        _ => Effect::None,
+    }
+}
+
+fn handle_switcher(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
+    let sessions = ctx.working.iter().chain(ctx.oneoff.iter());
+    let count = sessions.clone().count();
+    match key {
+        Key::Up => {
+            ui.home.switcher_cursor = ui.home.switcher_cursor.saturating_sub(1);
+            Effect::None
+        }
+        Key::Down => {
+            if count > 0 && ui.home.switcher_cursor + 1 < count {
+                ui.home.switcher_cursor += 1;
+            }
+            Effect::None
+        }
+        Key::Enter | Key::Tab => {
+            let all: Vec<&SessionId> = ctx.working.iter().chain(ctx.oneoff.iter()).collect();
+            let Some(sid) = all.get(ui.home.switcher_cursor) else {
+                return Effect::None;
+            };
+            ui.screen = Screen::Home;
+            ui.home.focus = HomeFocus::List;
+            Effect::EnterSession((*sid).clone())
+        }
+        Key::Esc => {
+            ui.screen = Screen::Home;
+            ui.home.focus = HomeFocus::List;
+            Effect::None
+        }
+        _ => Effect::None,
+    }
+}
+
+fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
+    let Some(session) = ui.dive_session.clone().or_else(|| ctx.dive_session.clone()) else {
+        return Effect::None;
+    };
+    match ui.dive.focus {
+        DiveFocus::Composer => match key {
+            Key::Enter => {
+                let prompt = ui.composer.text.clone();
+                ui.composer.text.clear();
+                ui.composer.pos = 0;
+                ui.dive.focus = DiveFocus::Stream;
+                Effect::FollowUp { session, prompt }
+            }
+            Key::Esc => {
+                ui.dive.focus = DiveFocus::Stream;
+                Effect::None
+            }
+            k => {
+                edit(&mut ui.composer, k);
+                Effect::None
+            }
+        },
+        DiveFocus::Lanes => match key {
+            Key::Up => {
+                ui.dive.lanes_sel = ui.dive.lanes_sel.saturating_sub(1);
+                Effect::None
+            }
+            Key::Down => {
+                if !ctx.dive_lanes.is_empty() && ui.dive.lanes_sel + 1 < ctx.dive_lanes.len() {
+                    ui.dive.lanes_sel += 1;
+                }
+                Effect::None
+            }
+            Key::Enter => {
+                let id = ctx.dive_lanes.get(ui.dive.lanes_sel).cloned();
+                match id {
+                    Some(id) => Effect::DiveBranch(id),
+                    None => Effect::None,
+                }
+            }
+            Key::Ctrl('g') => {
+                ui.dive.focus = DiveFocus::Stream;
+                Effect::None
+            }
+            Key::Char('i') => {
+                ui.dive.focus = DiveFocus::Composer;
+                Effect::None
+            }
+            _ => Effect::None,
+        },
+        DiveFocus::Stream => match key {
+            Key::Ctrl('g') => Effect::FocusLanes,
+            Key::Char('i') => {
+                ui.dive.focus = DiveFocus::Composer;
+                Effect::None
+            }
+            Key::Char('h') => Effect::Handoff(session),
+            Key::Esc => {
+                ui.screen = Screen::Home;
+                ui.home.focus = HomeFocus::List;
+                ui.dive_session = None;
+                Effect::None
+            }
+            _ => Effect::None,
+        },
+    }
+}
+
+fn handle_form(ui: &mut UiState, key: &Key) -> Effect {
+    match key {
+        Key::Enter => {
+            let dir = ui.form.dir.trim().to_string();
+            if dir.is_empty() {
+                ui.form.error = Some("directory is required".into());
+                return Effect::None;
+            }
+            if !crate::ui::complete::is_valid_dir(&dir) {
+                ui.form.error = Some(format!("not a directory: {dir}"));
+                return Effect::None;
+            }
+            Effect::Spawn {
+                prompt: ui.form.prompt.clone(),
+                dir,
+            }
+        }
+        Key::Esc => {
+            ui.screen = Screen::Home;
+            ui.home.focus = HomeFocus::Composer;
+            Effect::None
+        }
+        Key::Tab | Key::Down => {
+            if !ui.form.candidates.is_empty() {
+                ui.form.cand_idx = (ui.form.cand_idx + 1) % ui.form.candidates.len();
+            }
+            Effect::None
+        }
+        Key::Up => {
+            if !ui.form.candidates.is_empty() {
+                ui.form.cand_idx =
+                    (ui.form.cand_idx + ui.form.candidates.len() - 1) % ui.form.candidates.len();
+            }
+            Effect::None
+        }
+        Key::Backspace => {
+            ui.form.dir.pop();
+            ui.form.candidates = crate::ui::complete::candidates(&ui.form.dir);
+            ui.form.cand_idx = 0;
+            ui.form.error = None;
+            Effect::None
+        }
+        Key::Char(c) if *c != '\0' => {
+            ui.form.dir.push(*c);
+            ui.form.candidates = crate::ui::complete::candidates(&ui.form.dir);
+            ui.form.cand_idx = 0;
+            ui.form.error = None;
+            Effect::None
+        }
+        _ => Effect::None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+    fn key(code: KeyCode, mods: KeyModifiers) -> KeyEvent {
+        KeyEvent::new(code, mods)
+    }
+
+    fn ctx() -> Ctx {
+        Ctx {
+            rows: vec![
+                RowRef {
+                    session: "s2".into(),
+                    section: SectionKind::Deck,
+                },
+                RowRef {
+                    session: "s1".into(),
+                    section: SectionKind::Working,
+                },
+                RowRef {
+                    session: "s3".into(),
+                    section: SectionKind::OneOff,
+                },
+            ],
+            working: vec!["s1".into()],
+            oneoff: vec!["s3".into()],
+            archive: vec![],
+            cards: vec!["s2".into()],
+            dive_session: None,
+            dive_lanes: vec![],
+            dive_has_review: false,
+        }
+    }
+
+    #[test]
+    fn deck_enter_hands_off() {
+        let mut ui = new_ui_state();
+        let effect = handle_key(&mut ui, &key(KeyCode::Enter, KeyModifiers::NONE), &ctx());
+        assert!(matches!(effect, Effect::Handoff(id) if id == "s2"));
+    }
+
+    #[test]
+    fn working_enter_dives() {
+        let mut ui = new_ui_state();
+        ui.home.cursor = 1;
+        let effect = handle_key(&mut ui, &key(KeyCode::Enter, KeyModifiers::NONE), &ctx());
+        assert!(matches!(effect, Effect::EnterSession(id) if id == "s1"));
+    }
+
+    #[test]
+    fn bookmark_toggles_on_working_row() {
+        let mut ui = new_ui_state();
+        ui.home.cursor = 1;
+        let effect = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('b'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert!(matches!(effect, Effect::ToggleBookmark(id) if id == "s1"));
+    }
+
+    #[test]
+    fn archive_key_archives_working_row() {
+        let mut ui = new_ui_state();
+        ui.home.cursor = 1;
+        let k = key(KeyCode::Char('d'), KeyModifiers::CONTROL);
+        assert!(is_archive_key(&k, true));
+        let effect = handle_key(&mut ui, &k, &ctx());
+        assert!(matches!(effect, Effect::Archive(id) if id == "s1"));
+    }
+
+    #[test]
+    fn section_toggles() {
+        let mut ui = new_ui_state();
+        let effect = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('1'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert!(matches!(
+            effect,
+            Effect::ToggleSection(SectionKind::Working)
+        ));
+    }
+
+    #[test]
+    fn review_later_on_deck_row() {
+        let mut ui = new_ui_state();
+        let effect = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('r'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert!(matches!(effect, Effect::ReviewLater(id) if id == "s2"));
+    }
+
+    #[test]
+    fn dive_follow_up() {
+        let mut ui = new_ui_state();
+        ui.screen = Screen::Dive;
+        ui.dive.focus = DiveFocus::Composer;
+        ui.dive_session = Some("s1".into());
+        ui.composer.text = "go on".into();
+        ui.composer.pos = 5;
+        let effect = handle_key(&mut ui, &key(KeyCode::Enter, KeyModifiers::NONE), &ctx());
+        assert!(
+            matches!(effect, Effect::FollowUp { session, prompt } if session == "s1" && prompt == "go on")
+        );
+    }
+}

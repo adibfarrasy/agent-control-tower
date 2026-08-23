@@ -1,50 +1,455 @@
+use std::collections::HashMap;
 use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Sender, channel};
 
 use ratatui::DefaultTerminal;
-use ratatui::layout::{Alignment, Constraint, Layout};
-use ratatui::style::Style;
-use ratatui::text::Line;
-use ratatui::widgets::{Block, Paragraph};
 
 use crate::config::Config;
+use crate::handoff::run_handoff;
+use crate::model::event::{Event, SessionId, now_ms};
+use crate::model::session::{SessionKind, Snapshot, project, session_by_id};
+use crate::model::store::Store;
+use crate::provider::seed::{Scenario, seed};
+use crate::provider::tailer::{TailMeta, Tailer};
+use crate::provider::{Ingest, Provider};
+use crate::ui::complete;
+use crate::ui::home::{build_view, render_home, visible_rows};
+use crate::ui::keys::{
+    Ctx, DiveFocus, Effect, HomeFocus, Screen, SectionKind, UiState, handle_key, is_archive_key,
+    new_ui_state,
+};
+use crate::ui::stream::stream_lines;
+use crate::ui::swimlanes::{lanes, render_dive};
+use crate::ui::theme::palette;
 
-#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct PendingSession {
+    pub pid: Option<u32>,
+}
+
 pub struct App {
-    pub config: Config,
+    pub store: Store,
+    pub provider: Box<dyn Provider>,
+    pub ui: UiState,
+    pub cfg: Config,
+    pub pids: HashMap<SessionId, u32>,
+    pub tailers: HashMap<String, Tailer>,
+    pub pending: HashMap<PathBuf, PendingSession>,
+    pub tx: Sender<Ingest>,
+    pub stop: Arc<AtomicBool>,
+    pub sessions_dir: PathBuf,
+    mock_seq: u64,
+}
+
+enum MainMsg {
+    Tick,
+    Key(crossterm::event::KeyEvent),
+    Ingest(Ingest),
 }
 
 impl App {
-    pub fn new(config: Config) -> Self {
-        Self { config }
+    pub fn new(
+        cfg: Config,
+        provider: Box<dyn Provider>,
+        demo: Option<Scenario>,
+    ) -> io::Result<App> {
+        let meta = cfg.base_dir.join("meta.jsonl");
+        let mut store = Store::open(&meta)?;
+        if let Some(scenario) = demo {
+            seed(&mut store, scenario)?;
+        }
+        let sessions_dir = cfg.base_dir.join("sessions");
+        std::fs::create_dir_all(&sessions_dir)?;
+        let (tx, _rx) = channel();
+        Ok(App {
+            store,
+            provider,
+            ui: new_ui_state(),
+            cfg,
+            pids: HashMap::new(),
+            tailers: HashMap::new(),
+            pending: HashMap::new(),
+            tx,
+            stop: Arc::new(AtomicBool::new(false)),
+            sessions_dir,
+            mock_seq: 0,
+        })
     }
 
     pub fn run(&mut self, terminal: &mut DefaultTerminal) -> io::Result<()> {
+        let (main_tx, main_rx) = channel::<MainMsg>();
+        {
+            let tx = main_tx.clone();
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                    if tx.send(MainMsg::Tick).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        {
+            let tx = main_tx.clone();
+            std::thread::spawn(move || {
+                loop {
+                    match crossterm::event::read() {
+                        Ok(crossterm::event::Event::Key(k)) => {
+                            if tx.send(MainMsg::Key(k)).is_err() {
+                                break;
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(_) => break,
+                    }
+                }
+            });
+        }
+        let (ingest_tx, ingest_rx) = channel::<Ingest>();
+        self.tx = ingest_tx;
+        {
+            let tx = main_tx.clone();
+            std::thread::spawn(move || {
+                while let Ok(ingest) = ingest_rx.recv() {
+                    if tx.send(MainMsg::Ingest(ingest)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        self.attach_existing();
+
         loop {
             terminal.draw(|frame| {
                 let area = frame.area();
-                let block = Block::bordered()
-                    .title(Line::from(" Agent Control Tower ").centered())
-                    .title_bottom(Line::from(" q: quit ").right_aligned());
-                let inner = block.inner(area);
-                frame.render_widget(block, area);
-                let [title_area, _] =
-                    Layout::vertical([Constraint::Length(1), Constraint::Fill(1)]).areas(inner);
-                frame.render_widget(
-                    Paragraph::new("supervising claude sessions — coming soon")
-                        .alignment(Alignment::Center)
-                        .style(Style::new().dim()),
-                    title_area,
-                );
+                let snap = self.snapshot();
+                let now = now_ms();
+                let view = build_view(&snap, now);
+                match self.ui.screen {
+                    Screen::Dive => {
+                        let Some(sid) = self.ui.dive_session.clone() else {
+                            return;
+                        };
+                        let spans = snap.subagents.get(&sid).cloned().unwrap_or_default();
+                        let lane_rows = lanes(&spans, now, 60);
+                        let stream = stream_lines(self.store.all(), &sid);
+                        render_dive(frame, area, &self.ui, &lane_rows, &stream, &palette());
+                    }
+                    _ => {
+                        render_home(frame, area, &view, &self.ui, &palette());
+                    }
+                }
             })?;
-            if crossterm::event::poll(std::time::Duration::from_millis(100))?
-                && let crossterm::event::Event::Key(key) = crossterm::event::read()?
-                && (key.code == crossterm::event::KeyCode::Char('q')
-                    || (key
-                        .modifiers
-                        .contains(crossterm::event::KeyModifiers::CONTROL)
-                        && key.code == crossterm::event::KeyCode::Char('c')))
-            {
-                break;
+
+            match main_rx.recv_timeout(std::time::Duration::from_millis(100)) {
+                Ok(MainMsg::Key(mut key)) => {
+                    if key.code == crossterm::event::KeyCode::Char('c')
+                        && key
+                            .modifiers
+                            .contains(crossterm::event::KeyModifiers::CONTROL)
+                    {
+                        break;
+                    }
+                    if is_archive_key(&key, self.cfg.archive_both) {
+                        key = crossterm::event::KeyEvent::new(
+                            crossterm::event::KeyCode::Char('d'),
+                            crossterm::event::KeyModifiers::SUPER,
+                        );
+                    }
+                    let effect = {
+                        let ctx = self.refresh_ctx();
+                        handle_key(&mut self.ui, &key, &ctx)
+                    };
+                    self.apply_effect(effect)?;
+                    if self.stop.load(Ordering::Relaxed) {
+                        break;
+                    }
+                }
+                Ok(MainMsg::Tick) => {}
+                Ok(MainMsg::Ingest(ingest)) => self.handle_ingest(ingest),
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        Ok(())
+    }
+
+    fn attach_existing(&mut self) {
+        let Ok(read) = std::fs::read_dir(&self.sessions_dir) else {
+            return;
+        };
+        let mut files: Vec<PathBuf> = read
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| {
+                p.extension().is_some_and(|e| e == "ndjson")
+                    && !p
+                        .file_name()
+                        .is_some_and(|n| n.to_string_lossy().starts_with("pending-"))
+            })
+            .collect();
+        files.sort();
+        for file in files {
+            let stem = file
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_string();
+            if stem.is_empty() || self.tailers.contains_key(&stem) {
+                continue;
+            }
+            let meta = TailMeta {
+                session_id: Some(stem.clone()),
+                name: None,
+                dir: None,
+            };
+            self.start_tailer(file.clone(), meta);
+            let pid = std::fs::read_to_string(file.with_extension("pid"))
+                .ok()
+                .and_then(|s| s.trim().parse::<u32>().ok());
+            if let Some(pid) = pid {
+                self.pids.insert(stem, pid);
+            }
+        }
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        project(self.store.all(), now_ms())
+    }
+
+    fn refresh_ctx(&self) -> Ctx {
+        let snap = self.snapshot();
+        let now = now_ms();
+        let view = build_view(&snap, now);
+        let rows = visible_rows(&view, &self.ui.home.collapsed);
+        let cards: Vec<SessionId> = view.cards.iter().map(|c| c.session.clone()).collect();
+        let working: Vec<SessionId> = view.working.iter().map(|r| r.session.clone()).collect();
+        let oneoff: Vec<SessionId> = view.oneoff.iter().map(|r| r.session.clone()).collect();
+        let archive: Vec<SessionId> = view.archive.iter().map(|r| r.session.clone()).collect();
+        let dive_lanes: Vec<String> = match &self.ui.dive_session {
+            Some(sid) => snap
+                .subagents
+                .get(sid)
+                .map(|s| s.iter().map(|sp| sp.id.clone()).collect())
+                .unwrap_or_default(),
+            None => Vec::new(),
+        };
+        Ctx {
+            rows,
+            working,
+            oneoff,
+            archive,
+            cards,
+            dive_session: self.ui.dive_session.clone(),
+            dive_lanes,
+            dive_has_review: false,
+        }
+    }
+
+    fn handle_ingest(&mut self, ingest: Ingest) {
+        match ingest {
+            Ingest::Attached { session, file } => {
+                if let Some(pending) = self.pending.remove(&file) {
+                    if let Some(pid) = pending.pid {
+                        self.pids.insert(session.clone(), pid);
+                    }
+                } else {
+                    let pid = std::fs::read_to_string(file.with_extension("pid"))
+                        .ok()
+                        .and_then(|s| s.trim().parse::<u32>().ok());
+                    if let Some(pid) = pid {
+                        self.pids.insert(session.clone(), pid);
+                    }
+                }
+                self.tailers.remove(&file.to_string_lossy().to_string());
+            }
+            Ingest::Events { events, .. } => {
+                for event in events {
+                    let _ = self.store.append(event);
+                }
+            }
+        }
+    }
+
+    fn start_tailer(&mut self, file: PathBuf, meta: TailMeta) {
+        let key = meta
+            .session_id
+            .clone()
+            .unwrap_or_else(|| file.to_string_lossy().to_string());
+        let tailer = Tailer::start(
+            file,
+            self.sessions_dir.clone(),
+            meta,
+            self.tx.clone(),
+            self.stop.clone(),
+        );
+        self.tailers.insert(key, tailer);
+    }
+
+    fn is_mock(&self) -> bool {
+        self.provider.display_name() == "mock"
+    }
+
+    fn apply_effect(&mut self, effect: Effect) -> io::Result<()> {
+        match effect {
+            Effect::None => {}
+            Effect::Quit => self.stop.store(true, Ordering::Relaxed),
+            Effect::Toast(t) => self.ui.toast = Some(t),
+            Effect::ClearToast => self.ui.toast = None,
+            Effect::Archive(s) => {
+                self.store.append(Event::SessionArchived {
+                    session: s,
+                    ts: now_ms(),
+                })?;
+            }
+            Effect::Unarchive(s) => {
+                self.store.append(Event::SessionUnarchived {
+                    session: s,
+                    ts: now_ms(),
+                })?;
+            }
+            Effect::ToggleBookmark(s) => {
+                let snap = self.snapshot();
+                let is_working = session_by_id(&snap, &s)
+                    .map(|sess| sess.kind == SessionKind::Working)
+                    .unwrap_or(false);
+                let event = if is_working {
+                    Event::Unbookmark {
+                        session: s,
+                        ts: now_ms(),
+                    }
+                } else {
+                    Event::Bookmark {
+                        session: s,
+                        ts: now_ms(),
+                    }
+                };
+                self.store.append(event)?;
+            }
+            Effect::ToggleSection(kind) => {
+                let c = &mut self.ui.home.collapsed;
+                match kind {
+                    SectionKind::Working => c.working = !c.working,
+                    SectionKind::OneOff => c.oneoff = !c.oneoff,
+                    SectionKind::Archive => c.archive = !c.archive,
+                    SectionKind::Deck => {}
+                }
+            }
+            Effect::EnterSession(s) => {
+                self.ui.screen = Screen::Dive;
+                self.ui.dive_session = Some(s);
+                self.ui.dive = Default::default();
+            }
+            Effect::Handoff(s) => {
+                if self.is_mock() {
+                    self.ui.toast = Some(format!("handoff {s} (mock)"));
+                    return Ok(());
+                }
+                let dir = session_by_id(&self.snapshot(), &s)
+                    .map(|sess| sess.dir.clone())
+                    .unwrap_or_default();
+                let kind = crate::handoff::resolve(&self.cfg.terminal);
+                let _ = run_handoff(&kind, &self.cfg.claude_binary, &s, &dir);
+            }
+            Effect::ReviewLater(s) => {
+                let snap = self.snapshot();
+                let has_card = snap.review_cards.iter().any(|c| c.session == s);
+                if !has_card {
+                    return Ok(());
+                }
+                let pid = self.store.all().iter().find_map(|st| match &st.event {
+                    Event::Permission { session, id, .. } if session == &s => Some(id.clone()),
+                    _ => None,
+                });
+                if let Some(pid) = pid {
+                    self.store.append(Event::Resolution {
+                        session: s,
+                        permission: pid,
+                        outcome: crate::model::event::ResolutionOutcome::Snoozed,
+                        ts: now_ms(),
+                    })?;
+                }
+            }
+            Effect::OpenForm => {
+                self.ui.screen = Screen::Form;
+                self.ui.home.focus = HomeFocus::Form;
+                self.ui.form.prompt = self.ui.composer.text.clone();
+                self.ui.form.dir.clear();
+                self.ui.form.candidates = complete::candidates("");
+                self.ui.form.cand_idx = 0;
+                self.ui.form.error = None;
+            }
+            Effect::Spawn { prompt, dir } => {
+                if self.is_mock() {
+                    self.mock_seq += 1;
+                    let id = format!("demo-{}", self.mock_seq);
+                    self.store.append(Event::SessionCreated {
+                        session: id.clone(),
+                        name: prompt.chars().take(28).collect(),
+                        dir: dir.clone(),
+                        ts: now_ms(),
+                    })?;
+                    self.store.append(Event::Agent {
+                        session: id,
+                        text: format!("running: {prompt}"),
+                        subagent: None,
+                        ts: now_ms(),
+                    })?;
+                } else {
+                    let handle = self.provider.spawn_session(&prompt, &dir);
+                    if let Ok(handle) = handle {
+                        self.pending
+                            .insert(handle.file.clone(), PendingSession { pid: handle.pid });
+                        self.start_tailer(
+                            handle.file,
+                            TailMeta {
+                                session_id: None,
+                                name: Some(handle.name),
+                                dir: Some(handle.dir),
+                            },
+                        );
+                    }
+                }
+                self.ui.composer = Default::default();
+                self.ui.form = Default::default();
+                self.ui.screen = Screen::Home;
+                self.ui.home.focus = HomeFocus::List;
+            }
+            Effect::FollowUp { session, prompt } => {
+                if self.is_mock() {
+                    self.store.append(Event::Agent {
+                        session: session.clone(),
+                        text: format!("follow-up: {prompt}"),
+                        subagent: None,
+                        ts: now_ms(),
+                    })?;
+                } else {
+                    let dir = session_by_id(&self.snapshot(), &session)
+                        .map(|s| s.dir.clone())
+                        .unwrap_or_default();
+                    if let Ok(handle) = self.provider.follow_up(&session, &prompt, &dir) {
+                        self.pending
+                            .insert(handle.file.clone(), PendingSession { pid: handle.pid });
+                        self.start_tailer(
+                            handle.file,
+                            TailMeta {
+                                session_id: Some(session),
+                                name: None,
+                                dir: None,
+                            },
+                        );
+                    }
+                }
+            }
+            Effect::DiveBranch(id) => {
+                self.ui.dive.branch = Some(id.clone());
+                self.ui.toast = Some(format!("branch {id}"));
+            }
+            Effect::FocusLanes => {
+                self.ui.dive.focus = DiveFocus::Lanes;
             }
         }
         Ok(())
@@ -54,10 +459,59 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::provider::MockProvider;
+    use crate::provider::seed::{Scenario, seed};
+
+    fn app() -> App {
+        let path = std::env::temp_dir().join(format!("act-app-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut store = Store::open(&path).unwrap();
+        seed(&mut store, Scenario::Busy).unwrap();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        App {
+            store,
+            provider: Box::new(MockProvider),
+            ui: new_ui_state(),
+            cfg: Config {
+                base_dir: path.parent().unwrap().to_path_buf(),
+                ..Default::default()
+            },
+            pids: HashMap::new(),
+            tailers: HashMap::new(),
+            pending: HashMap::new(),
+            tx,
+            stop: Arc::new(AtomicBool::new(false)),
+            sessions_dir: std::env::temp_dir()
+                .join(format!("act-app-sessions-{}", std::process::id())),
+            mock_seq: 0,
+        }
+    }
 
     #[test]
-    fn app_runs_and_quits() {
-        let app = App::new(Config::default());
-        assert_eq!(app.config.claude_binary, "claude");
+    fn archive_effect_appends_event() {
+        let mut a = app();
+        a.apply_effect(Effect::Archive("s1".into())).unwrap();
+        let has_archived =
+            a.store.all().iter().any(
+                |s| matches!(&s.event, Event::SessionArchived { session, .. } if session == "s1"),
+            );
+        assert!(has_archived);
+    }
+
+    #[test]
+    fn bookmark_effect_flips_kind() {
+        let mut a = app();
+        a.apply_effect(Effect::ToggleBookmark("s1".into())).unwrap();
+        let snap = a.snapshot();
+        let s = snap.sessions.iter().find(|s| s.id == "s1").unwrap();
+        assert_eq!(s.kind, SessionKind::OneOff);
+    }
+
+    #[test]
+    fn review_later_resolves_card() {
+        let mut a = app();
+        a.apply_effect(Effect::ReviewLater("s2".into())).unwrap();
+        let snap = a.snapshot();
+        assert!(snap.review_cards.is_empty());
     }
 }

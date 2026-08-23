@@ -263,4 +263,36 @@ mod tests {
         assert!(!rows.iter().any(|r| r.section == SectionKind::Archive));
         assert!(rows.iter().any(|r| r.section == SectionKind::Working));
     }
+
+    #[test]
+    fn render_draws_sections() {
+        let snap = busy_snap();
+        let view = build_view(&snap, now_ms());
+        let ui = super::super::keys::new_ui_state();
+        let backend = ratatui::backend::TestBackend::new(80, 40);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| {
+                render_home(
+                    frame,
+                    frame.area(),
+                    &view,
+                    &ui,
+                    &super::super::theme::palette(),
+                );
+            })
+            .unwrap();
+        let rows: Vec<String> = terminal
+            .backend()
+            .buffer()
+            .content
+            .chunks(80)
+            .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
+            .collect();
+        let joined = rows.join("\n");
+        assert!(joined.contains("Need Your Review"));
+        assert!(joined.contains("Working"));
+        assert!(joined.contains("One-off"));
+        assert!(joined.contains("Archive"));
+    }
 }

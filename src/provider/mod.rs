@@ -4,6 +4,9 @@ pub mod parse;
 pub mod seed;
 pub mod tailer;
 
+pub use claude::ClaudeProvider;
+pub use mock::MockProvider;
+
 use std::fmt;
 use std::path::PathBuf;
 use std::process::Command;

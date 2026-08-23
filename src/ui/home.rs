@@ -50,6 +50,13 @@ fn latest_summary(snap: &Snapshot, session: &SessionId) -> String {
 
 pub fn build_view(snap: &Snapshot, now: Timestamp) -> HomeView {
     let mut view = HomeView::default();
+    // Sessions with an unresolved review card show as the card, not in the
+    // Working/One-off/Archive lists, so they never appear twice.
+    let with_cards: std::collections::HashSet<SessionId> = snap
+        .review_cards
+        .iter()
+        .map(|c| c.session.clone())
+        .collect();
     for card in &snap.review_cards {
         view.cards.push(CardRow {
             session: card.session.clone(),
@@ -61,6 +68,9 @@ pub fn build_view(snap: &Snapshot, now: Timestamp) -> HomeView {
         });
     }
     for s in &snap.sessions {
+        if with_cards.contains(&s.id) {
+            continue;
+        }
         let row = SessionRow {
             session: s.id.clone(),
             name: s.name.clone(),
@@ -212,7 +222,7 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
         .block(Block::bordered().border_style(Style::default().fg(pal.border)));
     frame.render_widget(p, body);
 
-    let hint = "↑↓ navigate · Enter enter/dive · b bookmark · Cmd/Ctrl+D archive · 1/2/3 collapse · i type · Tab switch · q quit";
+    let hint = "↑↓ navigate · Enter dive · b bookmark/unbookmark · Cmd/Ctrl+D archive · 1/2/3 collapse · i type · Tab switch · q quit";
     frame.render_widget(
         Paragraph::new(hint).style(Style::default().fg(pal.dim)),
         footer,
@@ -251,6 +261,16 @@ mod tests {
         assert!(!view.working.is_empty());
         assert!(!view.oneoff.is_empty());
         assert!(!view.archive.is_empty());
+    }
+
+    #[test]
+    fn card_session_not_duplicated_in_lists() {
+        let snap = busy_snap();
+        let view = build_view(&snap, now_ms());
+        let card_session = &view.cards[0].session;
+        assert!(!view.oneoff.iter().any(|r| &r.session == card_session));
+        assert!(!view.working.iter().any(|r| &r.session == card_session));
+        assert!(!view.archive.iter().any(|r| &r.session == card_session));
     }
 
     #[test]

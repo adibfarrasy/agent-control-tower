@@ -18,7 +18,7 @@ cargo run
 
 ## Keys
 
-- `↑`/`↓` navigate, `Enter` open a session (review card → terminal handoff)
+- `↑`/`↓` navigate, `Enter` dive into a session (review card dives too)
 - `b` bookmark (One-off → Working), Cmd/Ctrl+D archive / unarchive
 - `1`/`2`/`3` collapse Working / One-off / Archive
 - `i` composer, `Tab` switch session, `q` quit

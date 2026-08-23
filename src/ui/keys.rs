@@ -293,7 +293,9 @@ fn handle_home_list(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 return Effect::None;
             };
             match row.section {
-                SectionKind::Deck => Effect::Handoff(row.session.clone()),
+                // Entering a card dives into the session for full context;
+                // handoff to a terminal happens from the dive with `h`.
+                SectionKind::Deck => Effect::EnterSession(row.session.clone()),
                 SectionKind::Working | SectionKind::OneOff => {
                     Effect::EnterSession(row.session.clone())
                 }
@@ -538,10 +540,10 @@ mod tests {
     }
 
     #[test]
-    fn deck_enter_hands_off() {
+    fn deck_enter_dives_into_session() {
         let mut ui = new_ui_state();
         let effect = handle_key(&mut ui, &key(KeyCode::Enter, KeyModifiers::NONE), &ctx());
-        assert!(matches!(effect, Effect::Handoff(id) if id == "s2"));
+        assert!(matches!(effect, Effect::EnterSession(id) if id == "s2"));
     }
 
     #[test]

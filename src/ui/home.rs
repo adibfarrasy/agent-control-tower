@@ -10,7 +10,7 @@ use crate::model::event::{Risk, SessionId, Timestamp};
 use crate::model::session::{Snapshot, elapsed_label};
 
 use super::deck::deck_lines;
-use super::keys::{FormField, HomeFocus, RowRef, SectionKind, Sections, UiState};
+use super::keys::{HomeFocus, RowRef, SectionKind, Sections, UiState};
 use super::theme::Palette;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -252,28 +252,8 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
 }
 
 pub fn render_form(frame: &mut Frame, area: Rect, ui: &UiState, pal: &Palette) {
-    let prompt_line = if ui.form.field == FormField::Prompt {
-        format!("prompt    › {}{}", ui.form.prompt, "█")
-    } else {
-        format!("prompt    › {}", ui.form.prompt)
-    };
-    let dir_line = if ui.form.field == FormField::Dir {
-        format!("directory › {}{}", ui.form.dir, "█")
-    } else {
-        format!("directory › {}", ui.form.dir)
-    };
-    let mut lines = vec![
-        Line::raw(prompt_line).style(if ui.form.field == FormField::Prompt {
-            Style::default().fg(pal.accent)
-        } else {
-            Style::default().fg(pal.border)
-        }),
-        Line::raw(dir_line).style(if ui.form.field == FormField::Dir {
-            Style::default().fg(pal.accent)
-        } else {
-            Style::default().fg(pal.border)
-        }),
-    ];
+    let dir_line = format!("directory › {}{}", ui.form.dir, "█");
+    let mut lines = vec![Line::raw(dir_line).style(Style::default().fg(pal.accent))];
     for (i, c) in ui.form.candidates.iter().enumerate().take(8) {
         let mark = if i == ui.form.cand_idx { "▸" } else { " " };
         lines.push(
@@ -288,12 +268,16 @@ pub fn render_form(frame: &mut Frame, area: Rect, ui: &UiState, pal: &Palette) {
         lines.push(Line::raw(format!("   ✗ {err}")).style(Style::default().fg(pal.danger)));
     }
     lines.push(
-        Line::raw("   Tab switch field · ↑↓/j/k cycle dir · Enter spawn · Esc cancel")
+        Line::raw("   pick a project directory — claude will run there")
+            .style(Style::default().fg(pal.dim)),
+    );
+    lines.push(
+        Line::raw("   Tab/↑↓ cycle matches · Enter spawn · Esc cancel")
             .style(Style::default().fg(pal.dim)),
     );
     let para = Paragraph::new(lines).block(
         Block::bordered()
-            .title(" new session ")
+            .title(" new session — context directory ")
             .border_style(Style::default().fg(pal.accent)),
     );
     frame.render_widget(para, area);
@@ -343,9 +327,14 @@ pub fn render_help(frame: &mut Frame, area: Rect, pal: &Palette) {
             pal.border,
         ),
         ("", Modifier::empty(), pal.border),
-        ("New session form", Modifier::BOLD, pal.accent),
+        ("New session", Modifier::BOLD, pal.accent),
         (
-            "  Tab switch prompt/dir   ↑↓/j/k cycle dir matches   Enter spawn   Esc cancel",
+            "  pick a directory (Tab/↑↓ cycle matches) → Enter → dive in",
+            Modifier::empty(),
+            pal.border,
+        ),
+        (
+            "  type the first prompt in the session composer to start claude",
             Modifier::empty(),
             pal.border,
         ),
@@ -494,7 +483,6 @@ mod tests {
     fn render_form_shows_dir_field() {
         let mut ui = super::super::keys::new_ui_state();
         ui.screen = super::super::keys::Screen::Form;
-        ui.form.field = FormField::Dir;
         ui.form.dir = "/work".into();
         let backend = ratatui::backend::TestBackend::new(60, 20);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();

@@ -18,7 +18,7 @@ use crate::provider::{Ingest, Provider};
 use crate::ui::complete;
 use crate::ui::home::{build_view, render_home, visible_rows};
 use crate::ui::keys::{
-    Ctx, DiveFocus, Effect, FormField, HomeFocus, Screen, SectionKind, UiState, handle_key,
+    Ctx, DiveFocus, DiveState, Effect, HomeFocus, Screen, SectionKind, UiState, handle_key,
     is_archive_key, new_ui_state,
 };
 use crate::ui::stream::stream_lines;
@@ -42,6 +42,7 @@ pub struct App {
     pub stop: Arc<AtomicBool>,
     pub sessions_dir: PathBuf,
     mock_seq: u64,
+    spawn_dive_file: Option<PathBuf>,
 }
 
 enum MainMsg {
@@ -76,6 +77,7 @@ impl App {
             stop: Arc::new(AtomicBool::new(false)),
             sessions_dir,
             mock_seq: 0,
+            spawn_dive_file: None,
         })
     }
 
@@ -279,6 +281,11 @@ impl App {
                     }
                 }
                 self.tailers.remove(&file.to_string_lossy().to_string());
+                if self.spawn_dive_file.as_ref() == Some(&file) {
+                    self.ui.dive_session = Some(session);
+                    self.ui.dive_pending = None;
+                    self.spawn_dive_file = None;
+                }
             }
             Ingest::Events { events, .. } => {
                 for event in events {
@@ -390,7 +397,6 @@ impl App {
             Effect::OpenForm => {
                 self.ui.screen = Screen::Form;
                 self.ui.home.focus = HomeFocus::Form;
-                self.ui.form.field = FormField::Dir;
                 self.ui.form.prompt = self.ui.composer.text.clone();
                 self.ui.form.dir.clear();
                 self.ui.form.candidates = complete::candidates("");
@@ -401,37 +407,57 @@ impl App {
                 if self.is_mock() {
                     self.mock_seq += 1;
                     let id = format!("demo-{}", self.mock_seq);
+                    let name = if prompt.is_empty() {
+                        "new session".to_string()
+                    } else {
+                        prompt.chars().take(28).collect()
+                    };
                     self.store.append(Event::SessionCreated {
                         session: id.clone(),
-                        name: prompt.chars().take(28).collect(),
+                        name,
                         dir: dir.clone(),
                         ts: now_ms(),
                     })?;
-                    self.store.append(Event::Agent {
-                        session: id,
-                        text: format!("running: {prompt}"),
-                        subagent: None,
-                        ts: now_ms(),
-                    })?;
+                    if !prompt.is_empty() {
+                        self.store.append(Event::Agent {
+                            session: id.clone(),
+                            text: format!("running: {prompt}"),
+                            subagent: None,
+                            ts: now_ms(),
+                        })?;
+                    }
+                    self.ui.dive_session = Some(id);
+                    self.ui.dive_pending = None;
                 } else {
-                    let handle = self.provider.spawn_session(&prompt, &dir);
-                    if let Ok(handle) = handle {
-                        self.pending
-                            .insert(handle.file.clone(), PendingSession { pid: handle.pid });
-                        self.start_tailer(
-                            handle.file,
-                            TailMeta {
-                                session_id: None,
-                                name: Some(handle.name),
-                                dir: Some(handle.dir),
-                            },
-                        );
+                    if prompt.is_empty() {
+                        self.ui.dive_session = None;
+                        self.ui.dive_pending = Some(dir);
+                    } else {
+                        let handle = self.provider.spawn_session(&prompt, &dir);
+                        if let Ok(handle) = handle {
+                            self.pending
+                                .insert(handle.file.clone(), PendingSession { pid: handle.pid });
+                            self.spawn_dive_file = Some(handle.file.clone());
+                            self.start_tailer(
+                                handle.file,
+                                TailMeta {
+                                    session_id: None,
+                                    name: Some(handle.name),
+                                    dir: Some(dir.clone()),
+                                },
+                            );
+                        }
+                        self.ui.dive_session = None;
+                        self.ui.dive_pending = Some(dir);
                     }
                 }
                 self.ui.composer = Default::default();
                 self.ui.form = Default::default();
-                self.ui.screen = Screen::Home;
-                self.ui.home.focus = HomeFocus::List;
+                self.ui.screen = Screen::Dive;
+                self.ui.dive = DiveState {
+                    focus: DiveFocus::Composer,
+                    ..Default::default()
+                };
             }
             Effect::FollowUp { session, prompt } => {
                 if self.is_mock() {
@@ -499,6 +525,7 @@ mod tests {
             sessions_dir: std::env::temp_dir()
                 .join(format!("act-app-sessions-{}", std::process::id())),
             mock_seq: 0,
+            spawn_dive_file: None,
         }
     }
 
@@ -531,12 +558,25 @@ mod tests {
     }
 
     #[test]
-    fn open_form_focuses_dir_field() {
+    fn open_form_carries_prompt() {
         let mut a = app();
         a.ui.composer.text = "audit logs".into();
         a.apply_effect(Effect::OpenForm).unwrap();
         assert_eq!(a.ui.screen, Screen::Form);
-        assert_eq!(a.ui.form.field, FormField::Dir);
         assert_eq!(a.ui.form.prompt, "audit logs");
+    }
+
+    #[test]
+    fn spawn_dives_into_session() {
+        let mut a = app();
+        a.apply_effect(Effect::Spawn {
+            prompt: "audit logs".into(),
+            dir: "/work/logs".into(),
+        })
+        .unwrap();
+        assert_eq!(a.ui.screen, Screen::Dive);
+        let id = a.ui.dive_session.clone().unwrap();
+        assert!(id.starts_with("demo-"));
+        assert!(a.snapshot().sessions.iter().any(|s| s.id == id));
     }
 }

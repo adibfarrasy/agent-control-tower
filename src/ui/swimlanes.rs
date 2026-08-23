@@ -89,6 +89,16 @@ pub fn render_dive(
 
     let mut lane_lines: Vec<Line> =
         vec![Line::raw("swimlanes — Ctrl+G focus").style(Style::default().fg(pal.dim))];
+    if let Some(dir) = &ui.dive_pending {
+        lane_lines.push(
+            Line::raw(format!("▸ new session in {dir}"))
+                .style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
+        );
+        lane_lines.push(
+            Line::raw("  type your first prompt below to start claude")
+                .style(Style::default().fg(pal.dim)),
+        );
+    }
     for (i, lane) in lanes_rows.iter().enumerate() {
         let indent = "  ".repeat(lane.depth);
         let selected = ui.dive.focus == DiveFocus::Lanes && ui.dive.lanes_sel == i;

@@ -19,7 +19,7 @@ cargo run
 ## Keys
 
 - `j`/`k` or `↑`/`↓` navigate, `Enter` dive into a session (review card dives too)
-- `n` new session — modal asks for the context directory (Tab switches prompt/dir, `↑`/`↓`/`j`/`k` cycle dir matches)
+- `n` new session — modal asks for the context directory (Tab/↑↓/jk cycle matches); Enter lands you in the session view where you type the first prompt
 - `b` bookmark/unbookmark (One-off → Working), Cmd/Ctrl+D archive / unarchive
 - `1`/`2`/`3` collapse Working / One-off / Archive
 - `/` filter sessions, `i` composer, `Tab` switch session, `?` help, `q` quit

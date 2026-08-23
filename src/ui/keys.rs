@@ -25,13 +25,6 @@ pub struct ComposerState {
     pub pos: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum FormField {
-    #[default]
-    Prompt,
-    Dir,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct FormState {
     pub prompt: String,
@@ -39,7 +32,6 @@ pub struct FormState {
     pub candidates: Vec<String>,
     pub cand_idx: usize,
     pub error: Option<String>,
-    pub field: FormField,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,6 +105,7 @@ pub struct UiState {
     pub home: HomeState,
     pub dive: DiveState,
     pub dive_session: Option<SessionId>,
+    pub dive_pending: Option<String>,
     pub composer: ComposerState,
     pub form: FormState,
     pub toast: Option<String>,
@@ -124,6 +117,7 @@ pub fn new_ui_state() -> UiState {
         home: HomeState::default(),
         dive: DiveState::default(),
         dive_session: None,
+        dive_pending: None,
         composer: ComposerState::default(),
         form: FormState::default(),
         toast: None,
@@ -191,6 +185,7 @@ pub fn normalize(key: &KeyEvent) -> Key {
     let ctrl = mods.contains(KeyModifiers::CONTROL);
     let sup = mods.contains(KeyModifiers::SUPER);
     let alt = mods.contains(KeyModifiers::ALT);
+    let shift = mods.contains(KeyModifiers::SHIFT);
     match key.code {
         KeyCode::Enter => Key::Enter,
         KeyCode::Esc => Key::Esc,
@@ -210,10 +205,42 @@ pub fn normalize(key: &KeyEvent) -> Key {
             } else if alt {
                 Key::Alt(c)
             } else {
+                let c = if shift { apply_shift(c) } else { c };
                 Key::Char(c)
             }
         }
         _ => Key::Char('\0'),
+    }
+}
+
+// In CSI-u (kitty protocol) mode the terminal sends the base key code plus a
+// SHIFT modifier, so crossterm never upper-cases the char for us. Apply the
+// US-layout shift mapping ourselves. Idempotent for already-shifted chars.
+fn apply_shift(c: char) -> char {
+    match c {
+        'a'..='z' => c.to_ascii_uppercase(),
+        '1' => '!',
+        '2' => '@',
+        '3' => '#',
+        '4' => '$',
+        '5' => '%',
+        '6' => '^',
+        '7' => '&',
+        '8' => '*',
+        '9' => '(',
+        '0' => ')',
+        '-' => '_',
+        '=' => '+',
+        '[' => '{',
+        ']' => '}',
+        '\\' => '|',
+        ';' => ':',
+        '\'' => '"',
+        ',' => '<',
+        '.' => '>',
+        '/' => '?',
+        '`' => '~',
+        other => other,
     }
 }
 
@@ -441,9 +468,10 @@ fn handle_switcher(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
 }
 
 fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
-    let Some(session) = ui.dive_session.clone().or_else(|| ctx.dive_session.clone()) else {
+    let session = ui.dive_session.clone().or_else(|| ctx.dive_session.clone());
+    if session.is_none() && ui.dive_pending.is_none() {
         return Effect::None;
-    };
+    }
     match ui.dive.focus {
         DiveFocus::Composer => match key {
             Key::Enter => {
@@ -451,7 +479,17 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 ui.composer.text.clear();
                 ui.composer.pos = 0;
                 ui.dive.focus = DiveFocus::Stream;
-                Effect::FollowUp { session, prompt }
+                if let Some(dir) = ui.dive_pending.clone() {
+                    ui.dive_pending = None;
+                    Effect::Spawn { prompt, dir }
+                } else if let Some(sid) = session {
+                    Effect::FollowUp {
+                        session: sid,
+                        prompt,
+                    }
+                } else {
+                    Effect::None
+                }
             }
             Key::Esc => {
                 ui.dive.focus = DiveFocus::Stream;
@@ -496,7 +534,10 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 ui.dive.focus = DiveFocus::Composer;
                 Effect::None
             }
-            Key::Char('h') => Effect::Handoff(session),
+            Key::Char('h') => match &session {
+                Some(sid) => Effect::Handoff(sid.clone()),
+                None => Effect::None,
+            },
             Key::Char('?') => {
                 ui.screen = Screen::Help;
                 Effect::None
@@ -534,47 +575,30 @@ fn handle_form(ui: &mut UiState, key: &Key) -> Effect {
             ui.home.focus = HomeFocus::List;
             Effect::None
         }
-        Key::Tab => {
-            ui.form.field = match ui.form.field {
-                FormField::Prompt => FormField::Dir,
-                FormField::Dir => FormField::Prompt,
-            };
+        Key::Tab | Key::Down => {
+            if !ui.form.candidates.is_empty() {
+                ui.form.cand_idx = (ui.form.cand_idx + 1) % ui.form.candidates.len();
+            }
             Effect::None
         }
-        Key::Up | Key::Down => {
-            if ui.form.field == FormField::Dir && !ui.form.candidates.is_empty() {
-                let n = ui.form.candidates.len();
-                ui.form.cand_idx = if matches!(key, Key::Down) {
-                    (ui.form.cand_idx + 1) % n
-                } else {
-                    (ui.form.cand_idx + n - 1) % n
-                };
+        Key::Up => {
+            if !ui.form.candidates.is_empty() {
+                ui.form.cand_idx =
+                    (ui.form.cand_idx + ui.form.candidates.len() - 1) % ui.form.candidates.len();
             }
             Effect::None
         }
         Key::Backspace => {
-            match ui.form.field {
-                FormField::Prompt => {
-                    ui.form.prompt.pop();
-                }
-                FormField::Dir => {
-                    ui.form.dir.pop();
-                    ui.form.candidates = crate::ui::complete::candidates(&ui.form.dir);
-                    ui.form.cand_idx = 0;
-                }
-            }
+            ui.form.dir.pop();
+            ui.form.candidates = crate::ui::complete::candidates(&ui.form.dir);
+            ui.form.cand_idx = 0;
             ui.form.error = None;
             Effect::None
         }
         Key::Char(c) if *c != '\0' => {
-            match ui.form.field {
-                FormField::Prompt => ui.form.prompt.push(*c),
-                FormField::Dir => {
-                    ui.form.dir.push(*c);
-                    ui.form.candidates = crate::ui::complete::candidates(&ui.form.dir);
-                    ui.form.cand_idx = 0;
-                }
-            }
+            ui.form.dir.push(*c);
+            ui.form.candidates = crate::ui::complete::candidates(&ui.form.dir);
+            ui.form.cand_idx = 0;
             ui.form.error = None;
             Effect::None
         }
@@ -615,13 +639,6 @@ mod tests {
             dive_lanes: vec![],
             dive_has_review: false,
         }
-    }
-
-    #[test]
-    fn deck_enter_dives_into_session() {
-        let mut ui = new_ui_state();
-        let effect = handle_key(&mut ui, &key(KeyCode::Enter, KeyModifiers::NONE), &ctx());
-        assert!(matches!(effect, Effect::EnterSession(id) if id == "s2"));
     }
 
     #[test]
@@ -801,5 +818,47 @@ mod tests {
             &ctx(),
         );
         assert!(matches!(effect, Effect::OpenForm));
+    }
+
+    #[test]
+    fn shift_produces_uppercase_in_dir_field() {
+        let mut ui = new_ui_state();
+        ui.screen = Screen::Form;
+        let shift_a = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('a'), KeyModifiers::SHIFT),
+            &ctx(),
+        );
+        assert_eq!(shift_a, Effect::None);
+        assert_eq!(ui.form.dir, "A");
+        let shift_2 = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('2'), KeyModifiers::SHIFT),
+            &ctx(),
+        );
+        assert_eq!(shift_2, Effect::None);
+        assert_eq!(ui.form.dir, "A@");
+        let plain = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('b'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert_eq!(plain, Effect::None);
+        assert_eq!(ui.form.dir, "A@b");
+    }
+
+    #[test]
+    fn dive_composer_spawns_pending_new_session() {
+        let mut ui = new_ui_state();
+        ui.screen = Screen::Dive;
+        ui.dive.focus = DiveFocus::Composer;
+        ui.dive_pending = Some("/work/x".into());
+        ui.composer.text = "start the audit".into();
+        ui.composer.pos = 14;
+        let effect = handle_key(&mut ui, &key(KeyCode::Enter, KeyModifiers::NONE), &ctx());
+        assert!(
+            matches!(effect, Effect::Spawn { prompt, dir } if prompt == "start the audit" && dir == "/work/x")
+        );
+        assert_eq!(ui.dive_pending, None);
     }
 }

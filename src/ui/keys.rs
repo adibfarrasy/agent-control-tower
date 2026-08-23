@@ -235,6 +235,9 @@ fn edit(state: &mut ComposerState, key: &Key) {
 }
 
 pub fn handle_key(ui: &mut UiState, event: &KeyEvent, ctx: &Ctx) -> Effect {
+    if event.kind == crossterm::event::KeyEventKind::Release {
+        return Effect::None;
+    }
     let key = normalize(event);
     match ui.screen {
         Screen::Form => handle_form(ui, &key),
@@ -608,5 +611,47 @@ mod tests {
         assert!(
             matches!(effect, Effect::FollowUp { session, prompt } if session == "s1" && prompt == "go on")
         );
+    }
+
+    #[test]
+    fn release_events_are_ignored() {
+        use crossterm::event::KeyEventKind;
+        let mut ui = new_ui_state();
+        let press = handle_key(
+            &mut ui,
+            &KeyEvent::new_with_kind(KeyCode::Down, KeyModifiers::NONE, KeyEventKind::Press),
+            &ctx(),
+        );
+        assert_eq!(press, Effect::None);
+        assert_eq!(ui.home.cursor, 1);
+        let release = handle_key(
+            &mut ui,
+            &KeyEvent::new_with_kind(KeyCode::Down, KeyModifiers::NONE, KeyEventKind::Release),
+            &ctx(),
+        );
+        assert_eq!(release, Effect::None);
+        assert_eq!(ui.home.cursor, 1);
+    }
+
+    #[test]
+    fn collapse_toggles_not_held() {
+        use crossterm::event::KeyEventKind;
+        let mut ui = new_ui_state();
+        let press = handle_key(
+            &mut ui,
+            &KeyEvent::new_with_kind(KeyCode::Char('1'), KeyModifiers::NONE, KeyEventKind::Press),
+            &ctx(),
+        );
+        assert!(matches!(press, Effect::ToggleSection(SectionKind::Working)));
+        let release = handle_key(
+            &mut ui,
+            &KeyEvent::new_with_kind(
+                KeyCode::Char('1'),
+                KeyModifiers::NONE,
+                KeyEventKind::Release,
+            ),
+            &ctx(),
+        );
+        assert_eq!(release, Effect::None);
     }
 }

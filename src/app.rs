@@ -98,6 +98,9 @@ impl App {
                 loop {
                     match crossterm::event::read() {
                         Ok(crossterm::event::Event::Key(k)) => {
+                            if k.kind == crossterm::event::KeyEventKind::Release {
+                                continue;
+                            }
                             if tx.send(MainMsg::Key(k)).is_err() {
                                 break;
                             }

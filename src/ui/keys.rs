@@ -575,7 +575,16 @@ fn handle_form(ui: &mut UiState, key: &Key) -> Effect {
             ui.home.focus = HomeFocus::List;
             Effect::None
         }
-        Key::Tab | Key::Down => {
+        Key::Tab => {
+            if let Some(c) = ui.form.candidates.get(ui.form.cand_idx) {
+                ui.form.dir = c.clone();
+                ui.form.candidates = crate::ui::complete::candidates(&ui.form.dir);
+                ui.form.cand_idx = 0;
+                ui.form.error = None;
+            }
+            Effect::None
+        }
+        Key::Down => {
             if !ui.form.candidates.is_empty() {
                 ui.form.cand_idx = (ui.form.cand_idx + 1) % ui.form.candidates.len();
             }
@@ -860,5 +869,17 @@ mod tests {
             matches!(effect, Effect::Spawn { prompt, dir } if prompt == "start the audit" && dir == "/work/x")
         );
         assert_eq!(ui.dive_pending, None);
+    }
+
+    #[test]
+    fn tab_completes_selected_dir() {
+        let mut ui = new_ui_state();
+        ui.screen = Screen::Form;
+        ui.form.dir = "/work/my".into();
+        ui.form.candidates = vec!["/work/myproj/".into(), "/work/mylib/".into()];
+        ui.form.cand_idx = 1;
+        let effect = handle_key(&mut ui, &key(KeyCode::Tab, KeyModifiers::NONE), &ctx());
+        assert_eq!(effect, Effect::None);
+        assert_eq!(ui.form.dir, "/work/mylib/");
     }
 }

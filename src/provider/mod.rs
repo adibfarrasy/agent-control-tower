@@ -1,1 +1,126 @@
+pub mod claude;
 pub mod parse;
+pub mod tailer;
+
+use std::fmt;
+use std::path::PathBuf;
+use std::process::Command;
+
+use crate::model::event::{Event, SessionId};
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct SessionHandle {
+    pub file: PathBuf,
+    pub pid: Option<u32>,
+    pub name: String,
+    pub dir: String,
+}
+
+#[derive(Debug)]
+#[allow(dead_code)]
+pub enum ProviderError {
+    Spawn(String),
+    Io(std::io::Error),
+}
+
+impl fmt::Display for ProviderError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ProviderError::Spawn(s) => write!(f, "spawn error: {s}"),
+            ProviderError::Io(e) => write!(f, "io error: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ProviderError {}
+
+impl From<std::io::Error> for ProviderError {
+    fn from(e: std::io::Error) -> Self {
+        ProviderError::Io(e)
+    }
+}
+
+#[allow(dead_code)]
+pub trait Provider: Send {
+    fn spawn_session(&mut self, prompt: &str, dir: &str) -> Result<SessionHandle, ProviderError>;
+    fn follow_up(
+        &mut self,
+        session_id: &SessionId,
+        prompt: &str,
+        dir: &str,
+    ) -> Result<SessionHandle, ProviderError>;
+    fn kill(&mut self, session_id: &SessionId) -> Result<(), ProviderError>;
+    fn display_name(&self) -> &'static str;
+}
+
+#[derive(Debug)]
+#[allow(dead_code)]
+pub enum Ingest {
+    Attached {
+        session: SessionId,
+        file: PathBuf,
+    },
+    Events {
+        session: SessionId,
+        events: Vec<Event>,
+    },
+}
+
+#[allow(dead_code)]
+pub fn pid_alive(pid: u32) -> bool {
+    Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[allow(dead_code)]
+pub fn stamp_session(mut event: Event, session: &SessionId) -> Event {
+    match &mut event {
+        Event::SessionCreated { session: s, .. }
+        | Event::User { session: s, .. }
+        | Event::Agent { session: s, .. }
+        | Event::Tool { session: s, .. }
+        | Event::Permission { session: s, .. }
+        | Event::Resolution { session: s, .. }
+        | Event::Result { session: s, .. }
+        | Event::Error { session: s, .. }
+        | Event::Bookmark { session: s, .. }
+        | Event::Unbookmark { session: s, .. }
+        | Event::SessionArchived { session: s, .. }
+        | Event::SessionUnarchived { session: s, .. }
+        | Event::SubagentStart { session: s, .. }
+        | Event::SubagentEnd { session: s, .. } => *s = session.clone(),
+    }
+    event
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::event::Event;
+
+    #[test]
+    fn pid_alive_handles_own_process() {
+        let pid = std::process::id();
+        assert!(pid_alive(pid));
+        assert!(!pid_alive(u32::MAX));
+    }
+
+    #[test]
+    fn stamp_session_sets_id() {
+        let e = Event::Agent {
+            session: String::new(),
+            text: "x".into(),
+            subagent: None,
+            ts: 1,
+        };
+        let stamped = stamp_session(e, &"s9".to_string());
+        let Event::Agent { session, .. } = stamped else {
+            panic!()
+        };
+        assert_eq!(session, "s9");
+    }
+}

@@ -1,0 +1,143 @@
+use std::fs::{File, OpenOptions};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+
+use crate::model::event::now_ms;
+
+use super::{Provider, ProviderError, SessionHandle};
+
+#[allow(dead_code)]
+#[derive(Debug, Clone)]
+pub struct ClaudeProvider {
+    pub binary: String,
+    pub out_dir: PathBuf,
+}
+
+impl ClaudeProvider {
+    #[allow(dead_code)]
+    pub fn new(binary: String, out_dir: PathBuf) -> Self {
+        Self { binary, out_dir }
+    }
+}
+
+#[allow(dead_code)]
+pub fn stream_argv(
+    binary: &str,
+    prompt: Option<&str>,
+    session_id: Option<&str>,
+    dir: &str,
+    resume: bool,
+) -> Vec<String> {
+    let mut argv = vec![binary.to_string(), "-p".to_string()];
+    if let Some(p) = prompt {
+        argv.push(p.to_string());
+    }
+    if resume && let Some(sid) = session_id {
+        argv.push("--resume".to_string());
+        argv.push(sid.to_string());
+    }
+    argv.extend([
+        "--cwd".to_string(),
+        dir.to_string(),
+        "--output-format".to_string(),
+        "stream-json".to_string(),
+        "--verbose".to_string(),
+        "--forward-subagent-text".to_string(),
+    ]);
+    argv
+}
+
+fn spawn_stream(out_file: &std::path::Path, argv: Vec<String>) -> Result<u32, ProviderError> {
+    let stdout = File::create(out_file)?;
+    let stderr = File::create(out_file.with_extension("err"))?;
+    let child = Command::new(&argv[0])
+        .args(&argv[1..])
+        .stdout(Stdio::from(stdout))
+        .stderr(Stdio::from(stderr))
+        .spawn()
+        .map_err(|e| ProviderError::Spawn(e.to_string()))?;
+    let pid = child.id();
+    std::fs::write(out_file.with_extension("pid"), pid.to_string())?;
+    Ok(pid)
+}
+
+impl Provider for ClaudeProvider {
+    fn spawn_session(&mut self, prompt: &str, dir: &str) -> Result<SessionHandle, ProviderError> {
+        let file = self.out_dir.join(format!("pending-{}.ndjson", now_ms()));
+        let argv = stream_argv(&self.binary, Some(prompt), None, dir, false);
+        let pid = spawn_stream(&file, argv)?;
+        Ok(SessionHandle {
+            file,
+            pid: Some(pid),
+            name: prompt.chars().take(28).collect(),
+            dir: dir.to_string(),
+        })
+    }
+
+    fn follow_up(
+        &mut self,
+        session_id: &crate::model::event::SessionId,
+        prompt: &str,
+        dir: &str,
+    ) -> Result<SessionHandle, ProviderError> {
+        let file = self.out_dir.join(format!("{session_id}.ndjson"));
+        let argv = stream_argv(&self.binary, Some(prompt), Some(session_id), dir, true);
+        let out = OpenOptions::new().create(true).append(true).open(&file)?;
+        let stderr = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(file.with_extension("err"))?;
+        let child = Command::new(&argv[0])
+            .args(&argv[1..])
+            .stdout(Stdio::from(out))
+            .stderr(Stdio::from(stderr))
+            .spawn()
+            .map_err(|e| ProviderError::Spawn(e.to_string()))?;
+        let pid = child.id();
+        std::fs::write(file.with_extension("pid"), pid.to_string())?;
+        Ok(SessionHandle {
+            file,
+            pid: Some(pid),
+            name: prompt.chars().take(28).collect(),
+            dir: dir.to_string(),
+        })
+    }
+
+    fn kill(&mut self, session_id: &crate::model::event::SessionId) -> Result<(), ProviderError> {
+        let pid_file = self.out_dir.join(format!("{session_id}.pid"));
+        let pid = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok());
+        if let Some(pid) = pid
+            && super::pid_alive(pid)
+        {
+            let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+        }
+        Ok(())
+    }
+
+    fn display_name(&self) -> &'static str {
+        "claude"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stream_argv_builds_spawn_command() {
+        let argv = stream_argv("claude", Some("fix the bug"), None, "/work/x", false);
+        assert_eq!(argv[0], "claude");
+        assert!(argv.contains(&"--forward-subagent-text".to_string()));
+        assert!(argv.contains(&"fix the bug".to_string()));
+        assert!(!argv.iter().any(|a| a == "--resume"));
+    }
+
+    #[test]
+    fn stream_argv_builds_resume_command() {
+        let argv = stream_argv("claude", Some("continue"), Some("abc"), "/work/x", true);
+        let resume_at = argv.iter().position(|a| a == "--resume").unwrap();
+        assert_eq!(argv[resume_at + 1], "abc");
+    }
+}

@@ -1,5 +1,7 @@
 pub mod claude;
+pub mod mock;
 pub mod parse;
+pub mod seed;
 pub mod tailer;
 
 use std::fmt;

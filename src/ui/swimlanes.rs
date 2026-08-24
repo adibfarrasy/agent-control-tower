@@ -146,6 +146,14 @@ pub fn render_dive(
         .iter()
         .flat_map(|l| super::stream::line_for(l, pal))
         .collect();
+    // The Paragraph clips at the bottom; anchor to the newest lines so the
+    // latest messages are always visible instead of a cut-off top.
+    let max_lines = stream_area.height.saturating_sub(2) as usize;
+    let stream_lines = if stream_lines.len() > max_lines {
+        stream_lines.split_off(stream_lines.len() - max_lines)
+    } else {
+        stream_lines
+    };
     frame.render_widget(
         Paragraph::new(stream_lines)
             .wrap(Wrap { trim: false })

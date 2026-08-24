@@ -10,6 +10,7 @@ use crate::model::event::{Event, Risk, SessionId, StoredEvent, Timestamp};
 use crate::model::session::{EventExt, SessionStatus, Snapshot, elapsed_label};
 
 use super::deck::deck_lines;
+use super::deck::deck_more;
 use super::keys::{HomeFocus, RowRef, SectionKind, Sections, UiState};
 use super::theme::Palette;
 
@@ -190,11 +191,8 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
         for l in card_lines {
             lines.push(l);
         }
-        if view.cards.len() > 1 {
-            lines.push(
-                Line::raw(format!("└ +{} more", view.cards.len() - 1))
-                    .style(Style::default().fg(pal.dim)),
-            );
+        if let Some(more) = deck_more(view.cards.len(), area.width as usize, pal) {
+            lines.push(more);
         }
     } else {
         lines.push(

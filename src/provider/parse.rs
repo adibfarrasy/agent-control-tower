@@ -78,18 +78,20 @@ fn risk_for_tool(tool_name: Option<&str>) -> Risk {
 }
 
 fn strip_waiting_marker(text: &str) -> Option<String> {
-    for line in text.lines() {
-        let l = line.trim();
-        if let Some(q) = l.strip_prefix(WAITING_MARKER) {
-            let q = q.trim();
-            return Some(if q.is_empty() {
-                "waiting for your input".to_string()
-            } else {
-                q.to_string()
-            });
-        }
-    }
-    None
+    let idx = text.find(WAITING_MARKER)?;
+    // Prefer the question after the marker; fall back to the whole text
+    // minus the marker.
+    let after = text[idx + WAITING_MARKER.len()..].trim();
+    let cleaned = if after.is_empty() {
+        text.replace(WAITING_MARKER, "").trim().to_string()
+    } else {
+        after.to_string()
+    };
+    Some(if cleaned.is_empty() {
+        "waiting for your input".to_string()
+    } else {
+        cleaned
+    })
 }
 
 #[allow(dead_code)]
@@ -378,6 +380,22 @@ mod tests {
             panic!("expected permission")
         };
         assert_eq!(action, "Which goal drives this, A or B?");
+    }
+
+    #[test]
+    fn embedded_marker_is_stripped_not_surfaced() {
+        let line = r#"{"type":"assistant","message":{"id":"m11","parent_tool_use_id":null,"content":[{"type":"text","text":"Which?[tower:waiting] Goal of clone — learn protocol internals?"}]}}"#;
+        let parsed = parse_line(line, 1000, &HashSet::new()).unwrap();
+        let ParsedLine::Events(events) = parsed else {
+            panic!("expected events")
+        };
+        // Only the permission card is emitted — never raw text with the marker.
+        assert_eq!(events.len(), 1);
+        let Event::Permission { action, .. } = &events[0] else {
+            panic!("expected permission")
+        };
+        assert!(!action.contains("[tower:waiting]"));
+        assert!(action.contains("Goal of clone"));
     }
 
     #[test]

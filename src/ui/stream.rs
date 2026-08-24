@@ -29,6 +29,10 @@ pub struct StreamLine {
     pub tone: StreamTone,
 }
 
+fn sanitize(text: &str) -> String {
+    text.replace("[tower:waiting]", "").trim().to_string()
+}
+
 pub fn stream_lines(events: &[StoredEvent], session: &SessionId) -> Vec<StreamLine> {
     let mut out = Vec::new();
     for stored in events {
@@ -41,7 +45,7 @@ pub fn stream_lines(events: &[StoredEvent], session: &SessionId) -> Vec<StreamLi
                 tone: StreamTone::Meta,
             },
             Event::User { text, .. } => StreamLine {
-                text: format!("you: {text}"),
+                text: format!("you: {}", sanitize(text)),
                 tone: StreamTone::Prompt,
             },
             Event::Agent {
@@ -49,7 +53,7 @@ pub fn stream_lines(events: &[StoredEvent], session: &SessionId) -> Vec<StreamLi
                 subagent: None,
                 ..
             } => StreamLine {
-                text: text.clone(),
+                text: sanitize(text),
                 tone: StreamTone::Agent,
             },
             Event::Agent {
@@ -57,7 +61,7 @@ pub fn stream_lines(events: &[StoredEvent], session: &SessionId) -> Vec<StreamLi
                 subagent: Some(_),
                 ..
             } => StreamLine {
-                text: format!("└ {text}"),
+                text: format!("└ {}", sanitize(text)),
                 tone: StreamTone::Subagent,
             },
             Event::Tool { kind, .. } => StreamLine {
@@ -73,7 +77,7 @@ pub fn stream_lines(events: &[StoredEvent], session: &SessionId) -> Vec<StreamLi
                 summary,
                 ..
             } => StreamLine {
-                text: format!("done: {summary}"),
+                text: format!("done: {}", sanitize(summary)),
                 tone: StreamTone::Done,
             },
             Event::SubagentEnd {
@@ -81,11 +85,11 @@ pub fn stream_lines(events: &[StoredEvent], session: &SessionId) -> Vec<StreamLi
                 summary,
                 ..
             } => StreamLine {
-                text: format!("failed: {summary}"),
+                text: format!("failed: {}", sanitize(summary)),
                 tone: StreamTone::Failed,
             },
             Event::Permission { action, .. } => StreamLine {
-                text: format!("⚠ needs review: {action}"),
+                text: format!("⚠ needs review: {}", sanitize(action)),
                 tone: StreamTone::Review,
             },
             Event::Resolution { outcome, .. } => StreamLine {
@@ -93,11 +97,11 @@ pub fn stream_lines(events: &[StoredEvent], session: &SessionId) -> Vec<StreamLi
                 tone: StreamTone::Meta,
             },
             Event::Result { text, .. } => StreamLine {
-                text: format!("✓ {text}"),
+                text: format!("✓ {}", sanitize(text)),
                 tone: StreamTone::Result,
             },
             Event::Error { text, .. } => StreamLine {
-                text: format!("✗ {text}"),
+                text: format!("✗ {}", sanitize(text)),
                 tone: StreamTone::Error,
             },
             _ => StreamLine {

@@ -555,24 +555,25 @@ impl App {
                     let dir = session_by_id(&self.snapshot(), &session)
                         .map(|s| s.dir.clone())
                         .unwrap_or_default();
-                    // Reuse a still-running tailer for this session; only start
-                    // a new one (seeking past history) if the old one finished.
-                    let tailer_alive = self
-                        .tailers
-                        .get(&session)
-                        .map(|t| !t.handle.is_finished())
-                        .unwrap_or(false);
-                    if !tailer_alive
-                        && let Ok(handle) = self.provider.follow_up(&session, &prompt, &dir)
-                    {
-                        self.start_tailer(
-                            handle.file,
-                            TailMeta {
-                                session_id: Some(session),
-                                name: None,
-                                dir: None,
-                            },
-                        );
+                    // Always send the prompt; only start a new tailer if the
+                    // old one finished. A live tailer picks up the appended
+                    // lines on its own.
+                    if let Ok(handle) = self.provider.follow_up(&session, &prompt, &dir) {
+                        let alive = self
+                            .tailers
+                            .get(&session)
+                            .map(|t| !t.handle.is_finished())
+                            .unwrap_or(false);
+                        if !alive {
+                            self.start_tailer(
+                                handle.file,
+                                TailMeta {
+                                    session_id: Some(session),
+                                    name: None,
+                                    dir: None,
+                                },
+                            );
+                        }
                     }
                 }
             }

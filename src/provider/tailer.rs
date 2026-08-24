@@ -90,7 +90,12 @@ fn tail_loop(
                 .map(|d| d.as_millis())
                 .unwrap_or(0);
             let pid = pid_file_pid(path);
-            let process_dead = pid.map(|p| !pid_alive(p)).unwrap_or(false);
+            let process_dead = match pid {
+                // No pid file: nothing observable is running; stop polling so
+                // a follow-up can start a fresh tailer.
+                None => true,
+                Some(p) => !pid_alive(p),
+            };
             let deadline = idle_since.unwrap_or(now);
             if process_dead && now.saturating_sub(deadline) > 2000 {
                 return Ok(());
@@ -120,6 +125,12 @@ fn tail_loop(
                 if session_id.is_none() {
                     let named = out_dir.join(format!("{sid}.ndjson"));
                     let _ = std::fs::rename(path, &named);
+                    // Keep liveness working after the rename: carry the pending
+                    // pid over to <id>.pid so the tailer can still detect when
+                    // the process exits.
+                    if let Ok(pid) = std::fs::read_to_string(path.with_extension("pid")) {
+                        let _ = std::fs::write(named.with_extension("pid"), pid);
+                    }
                     // Send the ORIGINAL path: the app keys pending sessions,
                     // tailers, and spawn-dives by it. The tailer keeps reading
                     // via its open handle; the rename is transparent to it.

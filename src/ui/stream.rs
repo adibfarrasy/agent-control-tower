@@ -64,8 +64,11 @@ pub fn stream_lines(events: &[StoredEvent], session: &SessionId) -> Vec<StreamLi
                 text: format!("└ {}", sanitize(text)),
                 tone: StreamTone::Subagent,
             },
-            Event::Tool { kind, .. } => StreamLine {
-                text: format!("⚙ {kind}"),
+            Event::Tool { kind, detail, .. } => StreamLine {
+                text: match detail {
+                    Some(d) if !d.is_empty() => format!("⚙ {kind} {d}"),
+                    _ => format!("⚙ {kind}"),
+                },
                 tone: StreamTone::Tool,
             },
             Event::SubagentStart { agent_type, .. } => StreamLine {

@@ -78,6 +78,26 @@ fn risk_for_tool(tool_name: Option<&str>) -> Risk {
     }
 }
 
+/// Extract a one-line summary of a tool's input so the stream shows what the
+/// agent actually did (e.g. the Bash command, the file being written).
+fn tool_detail(name: &str, input: Option<&Value>) -> Option<String> {
+    let input = input?;
+    let s = match name {
+        "Bash" => input.get("command").and_then(|v| v.as_str()),
+        "Write" | "Edit" | "NotebookEdit" => input.get("file_path").and_then(|v| v.as_str()),
+        "Read" | "Grep" | "Glob" | "LS" => input.get("path").and_then(|v| v.as_str()),
+        _ => None,
+    };
+    s.map(|s| {
+        let s = s.trim();
+        let mut t: String = s.chars().take(80).collect();
+        if s.chars().count() > 80 {
+            t.push('…');
+        }
+        t
+    })
+}
+
 fn strip_waiting_marker(text: &str) -> Option<String> {
     let idx = text.find(WAITING_MARKER)?;
     // Prefer the question after the marker; fall back to the whole text
@@ -211,6 +231,7 @@ pub fn parse_line(
                                 events.push(Event::Tool {
                                     session: String::new(),
                                     kind: name.to_string(),
+                                    detail: tool_detail(name, block.get("input")),
                                     ts: now,
                                 });
                             }
@@ -462,6 +483,23 @@ mod tests {
         assert!(
             matches!(parsed, ParsedLine::Ignored),
             "user text must not surface"
+        );
+    }
+
+    #[test]
+    fn bash_tool_carries_command_detail() {
+        let line = r#"{"type":"assistant","message":{"id":"m13","parent_tool_use_id":null,"content":[{"type":"tool_use","id":"toolu_b","name":"Bash","input":{"command":"cargo add rusqlite --features bundled"}}]}}"#;
+        let parsed = parse_line(line, 1000, &HashSet::new()).unwrap();
+        let ParsedLine::Events(events) = parsed else {
+            panic!("expected events")
+        };
+        let Event::Tool { kind, detail, .. } = &events[0] else {
+            panic!("expected tool")
+        };
+        assert_eq!(kind, "Bash");
+        assert_eq!(
+            detail.as_deref(),
+            Some("cargo add rusqlite --features bundled")
         );
     }
 }

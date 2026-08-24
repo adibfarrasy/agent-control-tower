@@ -57,6 +57,7 @@ fn main() -> io::Result<()> {
         Box::new(ClaudeProvider::new(
             config.claude_binary.clone(),
             config.base_dir.join("sessions"),
+            config.permission_mode.clone(),
         ))
     };
 

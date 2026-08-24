@@ -11,12 +11,17 @@ use super::{Provider, ProviderError, SessionHandle};
 pub struct ClaudeProvider {
     pub binary: String,
     pub out_dir: PathBuf,
+    pub permission_mode: String,
 }
 
 impl ClaudeProvider {
     #[allow(dead_code)]
-    pub fn new(binary: String, out_dir: PathBuf) -> Self {
-        Self { binary, out_dir }
+    pub fn new(binary: String, out_dir: PathBuf, permission_mode: String) -> Self {
+        Self {
+            binary,
+            out_dir,
+            permission_mode,
+        }
     }
 }
 
@@ -29,6 +34,7 @@ pub fn stream_argv(
     prompt: Option<&str>,
     session_id: Option<&str>,
     resume: bool,
+    permission_mode: &str,
 ) -> Vec<String> {
     let mut argv = vec![binary.to_string(), "-p".to_string()];
     if let Some(p) = prompt {
@@ -45,9 +51,9 @@ pub fn stream_argv(
         "--forward-subagent-text".to_string(),
         "--append-system-prompt".to_string(),
         PROTOCOL.to_string(),
-        // Headless runs can't prompt for approval; auto-accept file edits.
+        // Headless runs can't prompt for approval; pre-authorize per config.
         "--permission-mode".to_string(),
-        "acceptEdits".to_string(),
+        permission_mode.to_string(),
     ]);
     argv
 }
@@ -74,7 +80,13 @@ fn spawn_stream(
 impl Provider for ClaudeProvider {
     fn spawn_session(&mut self, prompt: &str, dir: &str) -> Result<SessionHandle, ProviderError> {
         let file = self.out_dir.join(format!("pending-{}.ndjson", now_ms()));
-        let argv = stream_argv(&self.binary, Some(prompt), None, false);
+        let argv = stream_argv(
+            &self.binary,
+            Some(prompt),
+            None,
+            false,
+            &self.permission_mode,
+        );
         let pid = spawn_stream(std::path::Path::new(dir), &file, argv)?;
         Ok(SessionHandle {
             file,
@@ -91,7 +103,13 @@ impl Provider for ClaudeProvider {
         dir: &str,
     ) -> Result<SessionHandle, ProviderError> {
         let file = self.out_dir.join(format!("{session_id}.ndjson"));
-        let argv = stream_argv(&self.binary, Some(prompt), Some(session_id), true);
+        let argv = stream_argv(
+            &self.binary,
+            Some(prompt),
+            Some(session_id),
+            true,
+            &self.permission_mode,
+        );
         let out = OpenOptions::new().create(true).append(true).open(&file)?;
         let stderr = OpenOptions::new()
             .create(true)
@@ -142,7 +160,7 @@ mod tests {
 
     #[test]
     fn stream_argv_builds_spawn_command() {
-        let argv = stream_argv("claude", Some("fix the bug"), None, false);
+        let argv = stream_argv("claude", Some("fix the bug"), None, false, "acceptEdits");
         assert_eq!(argv[0], "claude");
         assert!(argv.contains(&"--forward-subagent-text".to_string()));
         assert!(argv.contains(&"fix the bug".to_string()));
@@ -155,7 +173,7 @@ mod tests {
             .position(|a| a == "--append-system-prompt")
             .unwrap();
         assert!(argv[idx + 1].contains("[tower:waiting]"));
-        // Headless runs auto-accept file edits.
+        // Headless runs pre-authorize per the configured permission mode.
         assert!(
             argv.windows(2)
                 .any(|w| w == ["--permission-mode", "acceptEdits"])
@@ -164,7 +182,7 @@ mod tests {
 
     #[test]
     fn stream_argv_builds_resume_command() {
-        let argv = stream_argv("claude", Some("continue"), Some("abc"), true);
+        let argv = stream_argv("claude", Some("continue"), Some("abc"), true, "acceptEdits");
         let resume_at = argv.iter().position(|a| a == "--resume").unwrap();
         assert_eq!(argv[resume_at + 1], "abc");
     }

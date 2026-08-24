@@ -12,6 +12,7 @@ pub struct Config {
     pub base_dir: PathBuf,
     pub archive_both: bool,
     pub terminal: TerminalKind,
+    pub permission_mode: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -21,6 +22,7 @@ struct ConfigFile {
     base_dir: Option<String>,
     archive_both: Option<bool>,
     terminal: Option<String>,
+    permission_mode: Option<String>,
 }
 
 impl Config {
@@ -46,6 +48,7 @@ impl Config {
                 .terminal
                 .map(|s| parse_terminal(&s))
                 .unwrap_or(defaults.terminal),
+            permission_mode: file.permission_mode.unwrap_or(defaults.permission_mode),
         }
     }
 }
@@ -59,6 +62,7 @@ impl Default for Config {
                 .join(".agent-control-tower"),
             archive_both: true,
             terminal: TerminalKind::Auto,
+            permission_mode: "acceptEdits".to_string(),
         }
     }
 }
@@ -73,6 +77,7 @@ mod tests {
         assert_eq!(cfg.claude_binary, "claude");
         assert!(cfg.archive_both);
         assert_eq!(cfg.terminal, TerminalKind::Auto);
+        assert_eq!(cfg.permission_mode, "acceptEdits");
     }
 
     #[test]
@@ -82,13 +87,14 @@ mod tests {
         let path = dir.join("config.json");
         std::fs::write(
             &path,
-            r#"{"claude_binary":"claude-nightly","archive_both":false,"terminal":"kitty"}"#,
+            r#"{"claude_binary":"claude-nightly","archive_both":false,"terminal":"kitty","permission_mode":"bypassPermissions"}"#,
         )
         .unwrap();
         let cfg = Config::load(Some(&path));
         assert_eq!(cfg.claude_binary, "claude-nightly");
         assert!(!cfg.archive_both);
         assert_eq!(cfg.terminal, TerminalKind::Kitty);
+        assert_eq!(cfg.permission_mode, "bypassPermissions");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

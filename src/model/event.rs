@@ -70,6 +70,7 @@ pub enum Event {
     Tool {
         session: SessionId,
         kind: String,
+        detail: Option<String>,
         ts: Timestamp,
     },
     Permission {

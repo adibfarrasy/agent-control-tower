@@ -156,10 +156,10 @@ pub fn visible_rows(view: &HomeView, collapsed: &Sections, filter: &str) -> Vec<
     rows
 }
 
-fn section_header(name: &str, collapsed: bool, pal: &Palette) -> Line<'static> {
+fn section_header(name: &str, count: usize, collapsed: bool, pal: &Palette) -> Line<'static> {
     let mark = if collapsed { "[+]" } else { "[−]" };
     Line::from(Span::styled(
-        format!("{mark} {name}"),
+        format!("{mark} {name} ({count})"),
         Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
     ))
 }
@@ -182,7 +182,7 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
     let card_w = body.width.saturating_sub(2) as usize;
     if !view.cards.is_empty() {
         lines.push(
-            Line::raw("Need Your Review")
+            Line::raw(format!("Need Your Review ({})", view.cards.len()))
                 .style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
         );
         for l in deck_lines(&view.cards[0], card_w, ui.home.cursor == 0, pal) {
@@ -192,13 +192,11 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
             lines.push(l);
         }
     } else {
-        lines.push(
-            Line::raw("Need Your Review — all caught up").style(Style::default().fg(pal.dim)),
-        );
+        lines.push(Line::raw("Need Your Review (0)").style(Style::default().fg(pal.dim)));
     }
 
     let section = |title: &str, items: &[SessionRow], collapsed: bool, start_idx: usize| {
-        let mut out: Vec<Line> = vec![section_header(title, collapsed, pal)];
+        let mut out: Vec<Line> = vec![section_header(title, items.len(), collapsed, pal)];
         if !collapsed {
             if items.is_empty() {
                 out.push(Line::raw("  none").style(Style::default().fg(pal.dim)));

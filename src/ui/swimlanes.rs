@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Paragraph, Wrap};
+use ratatui::widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
 
 use crate::model::event::{SubagentState, Timestamp};
 use crate::model::session::SubagentSpan;
@@ -149,22 +149,35 @@ pub fn render_dive(
     // The Paragraph clips at the bottom; anchor to the newest lines so the
     // latest messages are always visible instead of a cut-off top.
     let max_lines = stream_area.height.saturating_sub(2) as usize;
-    let stream_lines = if stream_lines.len() > max_lines {
-        stream_lines[stream_lines.len() - max_lines..].to_vec()
+    let total = stream_lines.len();
+    let scroll = ui.dive.stream_scroll.min(total.saturating_sub(max_lines));
+    let (start, end) = if total > max_lines {
+        (total - max_lines - scroll, total - scroll)
     } else {
-        stream_lines
+        (0, total)
     };
+    let block = Block::bordered()
+        .title("stream")
+        .border_style(Style::default().fg(pal.border));
+    let inner = block.inner(stream_area);
+    let [content_area, sb_area] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(1)]).areas(inner);
+    frame.render_widget(block, stream_area);
     frame.render_widget(
-        Paragraph::new(stream_lines)
+        Paragraph::new(stream_lines[start..end].to_vec())
             .wrap(Wrap { trim: false })
-            .block(
-                Block::bordered()
-                    .title("stream")
-                    .border_style(Style::default().fg(pal.border)),
-            )
             .style(Style::default().fg(pal.border)),
-        stream_area,
+        content_area,
     );
+    if total > max_lines {
+        let sb = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(Some("↑"))
+            .end_symbol(Some("↓"));
+        let mut state = ScrollbarState::new(total)
+            .position(scroll)
+            .viewport_content_length(max_lines);
+        frame.render_stateful_widget(sb, sb_area, &mut state);
+    }
 
     let composer_text = if ui.dive.focus == DiveFocus::Composer {
         format!("› {}█", ui.composer.text)

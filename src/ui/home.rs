@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph, Wrap};
+use ratatui::widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
 
 use crate::model::event::{Event, Risk, SessionId, StoredEvent, Timestamp};
 use crate::model::session::{EventExt, SessionStatus, Snapshot, elapsed_label};
@@ -179,14 +179,18 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
     );
 
     let mut lines: Vec<Line> = Vec::new();
-    // The body Paragraph has its own border, so card content fits its inner
-    // width; sizing to the outer area would overflow and wrap.
-    let card_w = body.width.saturating_sub(2) as usize;
+    let mut selected_line: Option<usize> = None;
+    // One column is reserved for the scrollbar; card content must fit that.
+    let card_w = body.width.saturating_sub(3) as usize;
     if !view.cards.is_empty() {
         lines.push(
             Line::raw(format!("Need Your Review ({})", view.cards.len()))
                 .style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
         );
+        if ui.home.cursor == 0 {
+            // deck_lines[1] is the name row.
+            selected_line = Some(lines.len() + 1);
+        }
         for l in deck_lines(&view.cards[0], card_w, ui.home.cursor == 0, pal) {
             lines.push(l);
         }
@@ -196,7 +200,12 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
     } else {
         lines.push(Line::raw("Need Your Review (0)").style(Style::default().fg(pal.dim)));
     }
-    let section = |title: &str, items: &[SessionRow], collapsed: bool, start_idx: usize| {
+    let section = |title: &str,
+                   items: &[SessionRow],
+                   collapsed: bool,
+                   start_idx: usize,
+                   base: usize,
+                   selected_line: &mut Option<usize>| {
         let mut out: Vec<Line> = vec![section_header(title, items.len(), collapsed, pal)];
         if !collapsed {
             if items.is_empty() {
@@ -205,6 +214,9 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
                 for (i, item) in items.iter().enumerate() {
                     let idx = start_idx + i;
                     let selected = ui.home.focus == HomeFocus::List && ui.home.cursor == idx;
+                    if selected {
+                        *selected_line = Some(base + out.len());
+                    }
                     let arrow = if selected { "▸" } else { " " };
                     let text = format!(
                         "{arrow} {name} — {summary} · {elapsed}",
@@ -228,31 +240,57 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
     let count_section =
         |items: &[SessionRow], collapsed: bool| if collapsed { 0 } else { items.len() };
     let mut idx = if view.cards.is_empty() { 0 } else { 1 };
-    lines.extend(section(
-        "Working",
-        &view.working,
-        ui.home.collapsed.working,
-        idx,
-    ));
-    idx += count_section(&view.working, ui.home.collapsed.working);
-    lines.extend(section(
-        "One-off",
-        &view.oneoff,
-        ui.home.collapsed.oneoff,
-        idx,
-    ));
-    idx += count_section(&view.oneoff, ui.home.collapsed.oneoff);
-    lines.extend(section(
-        "Archive",
-        &view.archive,
-        ui.home.collapsed.archive,
-        idx,
-    ));
+    for (title, items, collapsed) in [
+        ("Working", &view.working, ui.home.collapsed.working),
+        ("One-off", &view.oneoff, ui.home.collapsed.oneoff),
+        ("Archive", &view.archive, ui.home.collapsed.archive),
+    ] {
+        let out = section(
+            title,
+            items,
+            collapsed,
+            idx,
+            lines.len(),
+            &mut selected_line,
+        );
+        idx += count_section(items, collapsed);
+        lines.extend(out);
+    }
 
-    let p = Paragraph::new(lines)
-        .wrap(Wrap { trim: false })
-        .block(Block::bordered().border_style(Style::default().fg(pal.border)));
-    frame.render_widget(p, body);
+    // Scroll so the selected row stays visible; PgUp/PgDn move the cursor and
+    // the window follows it.
+    let body_lines = body.height.saturating_sub(2) as usize;
+    let total = lines.len();
+    let mut scroll = 0usize;
+    if let Some(sl) = selected_line
+        && sl >= scroll + body_lines
+    {
+        scroll = sl.saturating_sub(body_lines).saturating_add(1);
+    }
+    scroll = scroll.min(total.saturating_sub(body_lines));
+    let (start, end) = if total > body_lines {
+        (scroll, scroll + body_lines)
+    } else {
+        (0, total)
+    };
+    let block = Block::bordered().border_style(Style::default().fg(pal.border));
+    let inner = block.inner(body);
+    let [content_area, sb_area] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(1)]).areas(inner);
+    frame.render_widget(block, body);
+    frame.render_widget(
+        Paragraph::new(lines[start..end].to_vec()).wrap(Wrap { trim: false }),
+        content_area,
+    );
+    if total > body_lines {
+        let sb = Scrollbar::new(ScrollbarOrientation::VerticalRight)
+            .begin_symbol(Some("↑"))
+            .end_symbol(Some("↓"));
+        let mut state = ScrollbarState::new(total)
+            .position(scroll)
+            .viewport_content_length(body_lines);
+        frame.render_stateful_widget(sb, sb_area, &mut state);
+    }
 
     let footer_text = if ui.home.focus == HomeFocus::Filter {
         format!("/{}█", ui.home.filter)

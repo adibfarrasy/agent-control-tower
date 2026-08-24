@@ -47,6 +47,7 @@ pub struct DiveState {
     pub lanes_sel: usize,
     pub lanes_scroll: usize,
     pub branch: Option<String>,
+    pub stream_scroll: usize,
 }
 
 impl Default for DiveState {
@@ -56,6 +57,7 @@ impl Default for DiveState {
             lanes_sel: 0,
             lanes_scroll: 0,
             branch: None,
+            stream_scroll: 0,
         }
     }
 }
@@ -401,6 +403,16 @@ fn handle_home_filter(ui: &mut UiState, key: &Key) -> Effect {
 fn handle_home_list(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
     let n = ctx.rows.len();
     match key {
+        Key::PageUp => {
+            ui.home.cursor = ui.home.cursor.saturating_sub(8);
+            Effect::None
+        }
+        Key::PageDown => {
+            if n > 0 {
+                ui.home.cursor = (ui.home.cursor + 8).min(n - 1);
+            }
+            Effect::None
+        }
         Key::Up | Key::Char('k') => {
             ui.home.cursor = ui.home.cursor.saturating_sub(1);
             Effect::None
@@ -594,6 +606,22 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
             _ => Effect::None,
         },
         DiveFocus::Stream => match key {
+            Key::PageUp => {
+                ui.dive.stream_scroll = ui.dive.stream_scroll.saturating_add(10);
+                Effect::None
+            }
+            Key::PageDown => {
+                ui.dive.stream_scroll = ui.dive.stream_scroll.saturating_sub(10);
+                Effect::None
+            }
+            Key::Char('k') => {
+                ui.dive.stream_scroll = ui.dive.stream_scroll.saturating_add(1);
+                Effect::None
+            }
+            Key::Char('j') => {
+                ui.dive.stream_scroll = ui.dive.stream_scroll.saturating_sub(1);
+                Effect::None
+            }
             Key::Ctrl('g') => Effect::FocusLanes,
             Key::Char('i') => {
                 ui.dive.focus = DiveFocus::Composer;

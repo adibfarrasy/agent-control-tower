@@ -1,6 +1,24 @@
 #![allow(dead_code)]
 
+use std::io::Write;
 use std::path::Path;
+use std::process::{Command, Stdio};
+
+/// Copy text to the system clipboard (macOS `pbcopy`). Returns false on failure.
+pub fn copy_to_clipboard(text: &str) -> bool {
+    let mut child = match Command::new("pbcopy").stdin(Stdio::piped()).spawn() {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    let ok = child
+        .stdin
+        .take()
+        .map(|mut stdin| stdin.write_all(text.as_bytes()).is_ok())
+        .unwrap_or(false);
+    drop(child.stdin.take());
+    let status = child.wait();
+    ok && status.map(|s| s.success()).unwrap_or(false)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TerminalKind {

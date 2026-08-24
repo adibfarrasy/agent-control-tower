@@ -176,6 +176,7 @@ pub enum Effect {
     ReviewLater(SessionId),
     OpenForm,
     Kill(SessionId),
+    CopyTranscript(SessionId),
     Rename(SessionId),
     RenameSubmit { session: SessionId, name: String },
     Spawn { prompt: String, dir: String },
@@ -667,6 +668,10 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
             }
             Key::Char('h') => match &session {
                 Some(sid) => Effect::Handoff(sid.clone()),
+                None => Effect::None,
+            },
+            Key::Char('c') => match &session {
+                Some(sid) => Effect::CopyTranscript(sid.clone()),
                 None => Effect::None,
             },
             Key::Char('?') => {

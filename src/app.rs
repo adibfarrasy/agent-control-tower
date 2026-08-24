@@ -8,7 +8,7 @@ use std::sync::mpsc::{Sender, channel};
 use ratatui::DefaultTerminal;
 
 use crate::config::Config;
-use crate::handoff::run_handoff;
+use crate::handoff::{copy_to_clipboard, run_handoff};
 use crate::model::event::{Event, ResolutionOutcome, SessionId, Timestamp, now_ms};
 use crate::model::session::{SessionKind, Snapshot, project, session_by_id};
 use crate::model::store::Store;
@@ -602,6 +602,19 @@ impl App {
                     })?;
                     self.ui.toast = Some("killed".into());
                 }
+            }
+            Effect::CopyTranscript(s) => {
+                let text: String = stream_lines(self.store.all(), &s)
+                    .iter()
+                    .map(|l| l.text.clone())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let copied = copy_to_clipboard(&text);
+                self.ui.toast = Some(if copied {
+                    format!("copied {} chars", text.chars().count())
+                } else {
+                    "copy failed".into()
+                });
             }
             Effect::Rename(s) => {
                 let current = session_by_id(&self.snapshot(), &s)

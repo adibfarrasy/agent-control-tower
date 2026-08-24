@@ -359,14 +359,12 @@ impl App {
         let (stream_total, stream_viewport) = match &self.ui.dive_session {
             Some(sid) => {
                 let content_w = self.last_width.saturating_sub(3).max(1) as usize;
-                let rows: usize = stream_lines(self.store.all(), sid)
-                    .iter()
-                    .flat_map(|l| crate::ui::stream::line_for(l, &crate::ui::theme::palette()))
-                    .map(|l| {
-                        let cells: usize = l.spans.iter().map(|s| s.content.chars().count()).sum();
-                        cells.div_ceil(content_w).max(1)
-                    })
-                    .sum();
+                let rows = crate::ui::stream::wrapped_lines(
+                    &stream_lines(self.store.all(), sid),
+                    &crate::ui::theme::palette(),
+                    content_w,
+                )
+                .len();
                 let lanes_count = snap.subagents.get(sid).map(|s| s.len()).unwrap_or(0);
                 let pending = if self.ui.dive_pending.is_some() { 3 } else { 0 };
                 let lanes_h = 2 + 1 + lanes_count + pending;
@@ -687,6 +685,9 @@ impl App {
                     // old one finished. A live tailer picks up the appended
                     // lines on its own.
                     if let Ok(handle) = self.provider.follow_up(&session, &prompt, &dir) {
+                        if let Some(pid) = handle.pid {
+                            self.pids.insert(session.clone(), pid);
+                        }
                         let alive = self
                             .tailers
                             .get(&session)

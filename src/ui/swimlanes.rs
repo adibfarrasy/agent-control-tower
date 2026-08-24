@@ -187,10 +187,6 @@ pub fn render_dive(
         lanes_area,
     );
 
-    let stream_lines: Vec<Line> = stream
-        .iter()
-        .flat_map(|l| super::stream::line_for(l, pal))
-        .collect();
     let block = Block::bordered()
         .title("stream")
         .border_style(Style::default().fg(pal.border));
@@ -198,16 +194,10 @@ pub fn render_dive(
     let [content_area, sb_area] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(1)]).areas(inner);
     let content_w = content_area.width.max(1) as usize;
-    // Wrap-aware scrolling: a logical line can span several rows, so the
-    // viewport and scrollbar must count rows, not lines.
-    let row_counts: Vec<usize> = stream_lines
-        .iter()
-        .map(|l| {
-            let cells: usize = l.spans.iter().map(|s| s.content.chars().count()).sum();
-            cells.div_ceil(content_w).max(1)
-        })
-        .collect();
-    let total_rows: usize = row_counts.iter().sum();
+    // Pre-wrap into concrete rows so the viewport, scrollbar, and bottom anchor
+    // are exact.
+    let wrapped = super::stream::wrapped_lines(stream, pal, content_w);
+    let total_rows = wrapped.len();
     let max_lines = stream_area.height.saturating_sub(2) as usize;
     let max_start = total_rows.saturating_sub(max_lines);
     // Following (default) anchors to the latest rows; once the user scrolls
@@ -218,29 +208,24 @@ pub fn render_dive(
     } else {
         ui.dive.stream_scroll.min(max_start)
     };
-    // First logical line that covers the starting row.
-    let mut line_start = 0usize;
-    let mut acc = 0usize;
-    for (i, rc) in row_counts.iter().enumerate() {
-        if acc + rc > start_row {
-            line_start = i;
-            break;
-        }
-        acc += rc;
-    }
+    let visible = wrapped[start_row..].to_vec();
     frame.render_widget(block, stream_area);
     frame.render_widget(
-        Paragraph::new(stream_lines[line_start..].to_vec()).wrap(Wrap { trim: false }),
+        Paragraph::new(visible).wrap(Wrap { trim: false }),
         content_area,
     );
     if total_rows > max_lines {
         let sb = Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(Some("↑"))
             .end_symbol(Some("↓"));
-        // Position is the offset from the content's top (first visible row),
-        // so the thumb sits at the top when viewing the earliest messages.
+        // ratatui positions the thumb by `position * track / (content-1+viewport)`,
+        // so map our scroll fraction into its range to hit top/bottom exactly.
+        let sb_pos = start_row
+            .checked_mul(total_rows.saturating_sub(1))
+            .and_then(|n| n.checked_div(max_start))
+            .unwrap_or(0);
         let mut state = ScrollbarState::new(total_rows)
-            .position(start_row)
+            .position(sb_pos)
             .viewport_content_length(max_lines);
         frame.render_stateful_widget(sb, sb_area, &mut state);
     }
@@ -352,5 +337,63 @@ mod tests {
         let joined = rows.join("\n");
         assert!(joined.contains("new session in /work/x"));
         assert!(joined.contains("type your first prompt"));
+    }
+
+    #[test]
+    fn wrapped_lines_stay_within_width() {
+        let pal = super::super::theme::palette();
+        let s = super::super::stream::StreamLine {
+            text: "one two three four five six seven eight nine ten".into(),
+            tone: super::super::stream::StreamTone::Agent,
+        };
+        let lines = super::super::stream::wrapped_lines(&[s], &pal, 10);
+        assert!(lines.len() >= 3);
+        for l in &lines {
+            let cells: usize = l.spans.iter().map(|x| x.content.chars().count()).sum();
+            assert!(cells <= 10, "row exceeds width: {cells}");
+        }
+    }
+
+    #[test]
+    fn stream_follow_shows_latest() {
+        let mut ui = super::super::keys::new_ui_state();
+        ui.screen = super::super::keys::Screen::Dive;
+        ui.dive_session = Some("s1".into());
+        ui.dive.focus = super::super::keys::DiveFocus::Stream;
+        let stream: Vec<super::super::stream::StreamLine> = (0..200)
+            .map(|i| super::super::stream::StreamLine {
+                text: format!("message number {i}"),
+                tone: super::super::stream::StreamTone::Agent,
+            })
+            .collect();
+        let last = stream.last().unwrap().text.clone();
+        let backend = ratatui::backend::TestBackend::new(80, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| {
+                render_dive(
+                    frame,
+                    frame.area(),
+                    &ui,
+                    &[],
+                    &stream,
+                    false,
+                    0,
+                    &super::super::theme::palette(),
+                );
+            })
+            .unwrap();
+        let rows: Vec<String> = terminal
+            .backend()
+            .buffer()
+            .content
+            .chunks(80)
+            .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
+            .collect();
+        let joined = rows.join("\n");
+        assert!(
+            joined.contains(&last),
+            "latest message must be visible when following"
+        );
     }
 }

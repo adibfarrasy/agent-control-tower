@@ -136,6 +136,45 @@ pub fn line_for(line: &StreamLine, pal: &Palette) -> Vec<Line<'static>> {
         .collect()
 }
 
+/// Pre-wrap the stream into concrete rows at `width` cells using word wrapping
+/// (matching what ratatui's Paragraph does), so the row count and scrollbar are
+/// exact and the bottom anchor shows the newest message in full.
+pub fn wrapped_lines(stream: &[StreamLine], pal: &Palette, width: usize) -> Vec<Line<'static>> {
+    let width = width.max(1);
+    let mut out = Vec::new();
+    for sl in stream {
+        for line in line_for(sl, pal) {
+            let style = line.style;
+            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+            if text.trim().is_empty() {
+                out.push(Line::styled(String::new(), style));
+                continue;
+            }
+            let mut cur = String::new();
+            for word in text.split_whitespace() {
+                if !cur.is_empty() && cur.chars().count() + 1 + word.chars().count() > width {
+                    out.push(Line::styled(std::mem::take(&mut cur), style));
+                }
+                if !cur.is_empty() {
+                    cur.push(' ');
+                }
+                cur.push_str(word);
+                while cur.chars().count() > width {
+                    let head: String = cur.chars().take(width).collect();
+                    let tail: String = cur.chars().skip(width).collect();
+                    out.push(Line::styled(head, style));
+                    cur = tail;
+                }
+            }
+            out.push(Line::styled(cur, style));
+        }
+    }
+    if out.is_empty() {
+        out.push(Line::styled(String::new(), Style::default()));
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

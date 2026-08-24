@@ -45,6 +45,9 @@ pub fn stream_argv(
         "--forward-subagent-text".to_string(),
         "--append-system-prompt".to_string(),
         PROTOCOL.to_string(),
+        // Headless runs can't prompt for approval; auto-accept file edits.
+        "--permission-mode".to_string(),
+        "acceptEdits".to_string(),
     ]);
     argv
 }
@@ -152,6 +155,11 @@ mod tests {
             .position(|a| a == "--append-system-prompt")
             .unwrap();
         assert!(argv[idx + 1].contains("[tower:waiting]"));
+        // Headless runs auto-accept file edits.
+        assert!(
+            argv.windows(2)
+                .any(|w| w == ["--permission-mode", "acceptEdits"])
+        );
     }
 
     #[test]

@@ -434,7 +434,7 @@ mod tests {
         assert_eq!(lanes.len(), 2);
         assert!(lanes[1].running);
         assert!(lanes[1].summary.is_none());
-        assert!(lanes[1].bar.contains('█'));
+        assert!(lanes[1].bar.contains('■'));
     }
 
     #[test]

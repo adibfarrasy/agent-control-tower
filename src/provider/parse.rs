@@ -78,9 +78,8 @@ fn risk_for_tool(tool_name: Option<&str>) -> Risk {
     }
 }
 
-/// Extract a one-line summary of a tool's input so the stream shows what the
-/// agent actually did (e.g. the Bash command, the file being written and a
-/// preview of its content).
+/// Extract the tool's input so the stream shows what the agent actually did:
+/// the full Bash command, and for writes the file path plus its full content.
 fn tool_detail(name: &str, input: Option<&Value>) -> Option<String> {
     let input = input?;
     let s: Option<String> = match name {
@@ -94,12 +93,10 @@ fn tool_detail(name: &str, input: Option<&Value>) -> Option<String> {
                 .and_then(|v| v.as_str())
                 .unwrap_or("");
             let content = input.get("content").and_then(|v| v.as_str()).unwrap_or("");
-            let snippet = content.lines().next().unwrap_or("").trim();
-            let snippet: String = snippet.chars().take(50).collect();
-            if snippet.is_empty() {
+            if content.is_empty() {
                 Some(path.to_string())
             } else {
-                Some(format!("{path} — \"{snippet}\"…"))
+                Some(format!("{path}\n{content}"))
             }
         }
         "Read" | "Grep" | "Glob" | "LS" => input
@@ -108,14 +105,7 @@ fn tool_detail(name: &str, input: Option<&Value>) -> Option<String> {
             .map(|s| s.to_string()),
         _ => None,
     };
-    s.map(|s| {
-        let s = s.trim();
-        let mut t: String = s.chars().take(80).collect();
-        if s.chars().count() > 80 {
-            t.push('…');
-        }
-        t
-    })
+    s.map(|s| s.trim().to_string())
 }
 
 fn strip_waiting_marker(text: &str) -> Option<String> {
@@ -524,7 +514,7 @@ mod tests {
     }
 
     #[test]
-    fn write_tool_previews_content() {
+    fn write_tool_shows_full_content() {
         let line = r#"{"type":"assistant","message":{"id":"m14","parent_tool_use_id":null,"content":[{"type":"tool_use","id":"toolu_w","name":"Write","input":{"file_path":"src/main.rs","content":"fn main() {\n    println!(\"hi\");\n}"}}]}}"#;
         let parsed = parse_line(line, 1000, &HashSet::new()).unwrap();
         let ParsedLine::Events(events) = parsed else {
@@ -534,7 +524,8 @@ mod tests {
             panic!("expected tool")
         };
         let d = detail.as_deref().unwrap_or("");
-        assert!(d.starts_with("src/main.rs — \"fn main() {"));
-        assert!(!d.contains("println"));
+        assert!(d.starts_with("src/main.rs"));
+        assert!(d.contains("fn main()"));
+        assert!(d.contains("println"), "full content expected, got {d}");
     }
 }

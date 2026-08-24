@@ -582,4 +582,20 @@ mod tests {
         assert!(id.starts_with("demo-"));
         assert!(a.snapshot().sessions.iter().any(|s| s.id == id));
     }
+
+    #[test]
+    fn attached_resolves_pending_dive() {
+        let mut a = app();
+        let original = std::path::PathBuf::from("/x/pending-1.ndjson");
+        a.ui.dive_session = None;
+        a.ui.dive_pending = Some("/work/logs".into());
+        a.spawn_dive_file = Some(original.clone());
+        a.handle_ingest(Ingest::Attached {
+            session: "real-id".into(),
+            file: original,
+        });
+        assert_eq!(a.ui.dive_session.as_deref(), Some("real-id"));
+        assert_eq!(a.ui.dive_pending, None);
+        assert_eq!(a.spawn_dive_file, None);
+    }
 }

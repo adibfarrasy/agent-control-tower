@@ -104,9 +104,12 @@ fn tail_loop(
                 if session_id.is_none() {
                     let named = out_dir.join(format!("{sid}.ndjson"));
                     let _ = std::fs::rename(path, &named);
+                    // Send the ORIGINAL path: the app keys pending sessions,
+                    // tailers, and spawn-dives by it. The tailer keeps reading
+                    // via its open handle; the rename is transparent to it.
                     let _ = tx.send(Ingest::Attached {
                         session: sid.clone(),
-                        file: named,
+                        file: path.to_path_buf(),
                     });
                     let mut events = Vec::new();
                     if let Some(name) = meta.name.clone() {
@@ -230,6 +233,65 @@ mod tests {
                 assert!(events.len() == 1);
             }
             other => panic!("expected events, got {other:?}"),
+        }
+        tailer.signal_stop();
+        tailer.handle.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pending_file_renames_and_reports_original_path() {
+        let dir = std::env::temp_dir().join(format!("act-tail-pending-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("pending-1.ndjson");
+        let _ = std::fs::remove_file(&file);
+        std::fs::write(&file, "").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let tailer = Tailer::start(
+            file.clone(),
+            dir.clone(),
+            TailMeta {
+                session_id: None,
+                name: Some("my task".into()),
+                dir: Some("/work".into()),
+            },
+            tx,
+            stop.clone(),
+        );
+        let init = "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"abc-123\",\"cwd\":\"/work\",\"model\":\"fake\"}\n";
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&file)
+            .unwrap();
+        use std::io::Write;
+        f.write_all(init.as_bytes()).unwrap();
+        f.flush().unwrap();
+        drop(f);
+        // First message: Attached carries the ORIGINAL pending path.
+        let got = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        match got {
+            Ingest::Attached {
+                session,
+                file: reported,
+            } => {
+                assert_eq!(session, "abc-123");
+                assert_eq!(reported, file, "Attached must report the original path");
+            }
+            other => panic!("expected Attached, got {other:?}"),
+        }
+        assert!(dir.join("abc-123.ndjson").exists(), "file must be renamed");
+        assert!(!file.exists(), "pending path must be gone");
+        // Second message: SessionCreated for the pending session.
+        let got = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        match got {
+            Ingest::Events { session, events } => {
+                assert_eq!(session, "abc-123");
+                assert!(
+                    matches!(events[0], Event::SessionCreated { ref name, .. } if name == "my task")
+                );
+            }
+            other => panic!("expected SessionCreated events, got {other:?}"),
         }
         tailer.signal_stop();
         tailer.handle.join().unwrap();

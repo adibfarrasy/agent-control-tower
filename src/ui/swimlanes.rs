@@ -109,6 +109,9 @@ pub fn time_axis(
             break;
         }
         let col = (t * 1000 * width as u64 / dur) as usize;
+        if col >= width {
+            break;
+        }
         if col >= s.chars().count() {
             s.push_str(&" ".repeat(col - s.chars().count()));
             s.push_str(&axis_label(t));

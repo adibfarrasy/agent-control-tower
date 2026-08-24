@@ -287,18 +287,18 @@ pub fn render_dive(
     let max_lines = stream_area.height.saturating_sub(2) as usize;
     let max_start = total_rows.saturating_sub(max_lines);
     let last = total_rows.saturating_sub(1);
-    // The cursor is an absolute row. While it's near the newest messages the
-    // window keeps the newest at the BOTTOM (chat layout); once the cursor
-    // scrolls past the viewport it becomes the top row.
+    // Offset from the bottom; the window scrolls by one row per k/j press,
+    // keeping the newest at the bottom until it's scrolled past.
+    let s = if ui.dive.stream_follow {
+        0
+    } else {
+        ui.dive.stream_scroll.min(max_start)
+    };
+    let start_row = max_start.saturating_sub(s);
     let cursor = if ui.dive.stream_follow {
         last
     } else {
-        ui.dive.stream_cursor.min(last)
-    };
-    let start_row = if cursor >= max_start {
-        max_start
-    } else {
-        cursor
+        last.saturating_sub(s)
     };
     // Visual selection range (absolute rows), for highlighting.
     let selection = ui.dive.visual.map(|anchor| {

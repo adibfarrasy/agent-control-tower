@@ -47,7 +47,7 @@ pub struct DiveState {
     pub lanes_sel: usize,
     pub lanes_scroll: usize,
     pub branch: Option<String>,
-    pub stream_cursor: usize,
+    pub stream_scroll: usize,
     pub stream_follow: bool,
     pub visual: Option<usize>,
 }
@@ -59,7 +59,7 @@ impl Default for DiveState {
             lanes_sel: 0,
             lanes_scroll: 0,
             branch: None,
-            stream_cursor: 0,
+            stream_scroll: 0,
             stream_follow: true,
             visual: None,
         }
@@ -566,21 +566,23 @@ fn handle_switcher(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
 }
 
 pub fn scroll_stream(ui: &mut UiState, key: &Key, ctx: &Ctx) {
-    let last = ctx.stream_total.saturating_sub(1);
-    let cur = if ui.dive.stream_follow {
-        last
+    // Offset from the bottom (0 = following the latest). Each press scrolls
+    // the window immediately by one row.
+    let max_start = ctx.stream_total.saturating_sub(ctx.stream_viewport);
+    let s = if ui.dive.stream_follow {
+        0
     } else {
-        ui.dive.stream_cursor.min(last)
+        ui.dive.stream_scroll.min(max_start)
     };
     let new = match key {
-        Key::Up | Key::Char('k') => cur.saturating_sub(1),
-        Key::Down | Key::Char('j') => (cur + 1).min(last),
-        Key::PageUp => cur.saturating_sub(10),
-        Key::PageDown => (cur + 10).min(last),
-        _ => cur,
+        Key::Up | Key::Char('k') => (s + 1).min(max_start),
+        Key::Down | Key::Char('j') => s.saturating_sub(1),
+        Key::PageUp => (s + 10).min(max_start),
+        Key::PageDown => s.saturating_sub(10),
+        _ => s,
     };
-    ui.dive.stream_cursor = new;
-    ui.dive.stream_follow = new >= last;
+    ui.dive.stream_scroll = new;
+    ui.dive.stream_follow = new == 0;
 }
 
 fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
@@ -675,7 +677,7 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 // selection backward/forward from there.
                 let last = ctx.stream_total.saturating_sub(1);
                 ui.dive.stream_follow = true;
-                ui.dive.stream_cursor = last;
+                ui.dive.stream_scroll = 0;
                 ui.dive.visual = Some(last);
                 Effect::None
             }
@@ -684,10 +686,11 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                     return Effect::None;
                 };
                 let last = ctx.stream_total.saturating_sub(1);
+                let max_start = ctx.stream_total.saturating_sub(ctx.stream_viewport);
                 let cur = if ui.dive.stream_follow {
                     last
                 } else {
-                    ui.dive.stream_cursor.min(last)
+                    last.saturating_sub(ui.dive.stream_scroll.min(max_start))
                 };
                 let Some(sid) = session else {
                     return Effect::None;
@@ -1093,7 +1096,7 @@ mod tests {
             &ctx(),
         );
         assert!(!ui.dive.stream_follow);
-        assert_eq!(ui.dive.stream_cursor, 98); // last row (99) - 1
+        assert_eq!(ui.dive.stream_scroll, 1); // one row off the bottom
         // j scrolls down (newer): back to following the latest.
         handle_key(
             &mut ui,
@@ -1137,8 +1140,8 @@ mod tests {
             &key(KeyCode::Char('k'), KeyModifiers::NONE),
             &ctx(),
         );
-        assert_eq!(ui.dive.stream_cursor, 96);
-        // yank copies rows 96..99.
+        assert_eq!(ui.dive.stream_scroll, 3);
+        // yank copies rows 96..99 (cursor = last(99) - scroll(3)).
         let effect = handle_key(
             &mut ui,
             &key(KeyCode::Char('y'), KeyModifiers::NONE),

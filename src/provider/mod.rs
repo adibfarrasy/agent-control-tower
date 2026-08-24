@@ -9,7 +9,7 @@ pub use mock::MockProvider;
 
 use std::fmt;
 use std::path::PathBuf;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 use crate::model::event::{Event, SessionId};
 
@@ -76,6 +76,8 @@ pub enum Ingest {
 pub fn pid_alive(pid: u32) -> bool {
     Command::new("kill")
         .args(["-0", &pid.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status()
         .map(|s| s.success())
         .unwrap_or(false)

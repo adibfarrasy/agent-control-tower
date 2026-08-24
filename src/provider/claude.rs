@@ -119,7 +119,11 @@ impl Provider for ClaudeProvider {
         if let Some(pid) = pid
             && super::pid_alive(pid)
         {
-            let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
+            let _ = Command::new("kill")
+                .args(["-9", &pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
         }
         Ok(())
     }

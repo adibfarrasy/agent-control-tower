@@ -25,7 +25,6 @@ pub fn stream_argv(
     binary: &str,
     prompt: Option<&str>,
     session_id: Option<&str>,
-    dir: &str,
     resume: bool,
 ) -> Vec<String> {
     let mut argv = vec![binary.to_string(), "-p".to_string()];
@@ -37,8 +36,6 @@ pub fn stream_argv(
         argv.push(sid.to_string());
     }
     argv.extend([
-        "--cwd".to_string(),
-        dir.to_string(),
         "--output-format".to_string(),
         "stream-json".to_string(),
         "--verbose".to_string(),
@@ -47,11 +44,16 @@ pub fn stream_argv(
     argv
 }
 
-fn spawn_stream(out_file: &std::path::Path, argv: Vec<String>) -> Result<u32, ProviderError> {
+fn spawn_stream(
+    dir: &std::path::Path,
+    out_file: &std::path::Path,
+    argv: Vec<String>,
+) -> Result<u32, ProviderError> {
     let stdout = File::create(out_file)?;
     let stderr = File::create(out_file.with_extension("err"))?;
     let child = Command::new(&argv[0])
         .args(&argv[1..])
+        .current_dir(dir)
         .stdout(Stdio::from(stdout))
         .stderr(Stdio::from(stderr))
         .spawn()
@@ -64,8 +66,8 @@ fn spawn_stream(out_file: &std::path::Path, argv: Vec<String>) -> Result<u32, Pr
 impl Provider for ClaudeProvider {
     fn spawn_session(&mut self, prompt: &str, dir: &str) -> Result<SessionHandle, ProviderError> {
         let file = self.out_dir.join(format!("pending-{}.ndjson", now_ms()));
-        let argv = stream_argv(&self.binary, Some(prompt), None, dir, false);
-        let pid = spawn_stream(&file, argv)?;
+        let argv = stream_argv(&self.binary, Some(prompt), None, false);
+        let pid = spawn_stream(std::path::Path::new(dir), &file, argv)?;
         Ok(SessionHandle {
             file,
             pid: Some(pid),
@@ -81,7 +83,7 @@ impl Provider for ClaudeProvider {
         dir: &str,
     ) -> Result<SessionHandle, ProviderError> {
         let file = self.out_dir.join(format!("{session_id}.ndjson"));
-        let argv = stream_argv(&self.binary, Some(prompt), Some(session_id), dir, true);
+        let argv = stream_argv(&self.binary, Some(prompt), Some(session_id), true);
         let out = OpenOptions::new().create(true).append(true).open(&file)?;
         let stderr = OpenOptions::new()
             .create(true)
@@ -89,6 +91,7 @@ impl Provider for ClaudeProvider {
             .open(file.with_extension("err"))?;
         let child = Command::new(&argv[0])
             .args(&argv[1..])
+            .current_dir(dir)
             .stdout(Stdio::from(out))
             .stderr(Stdio::from(stderr))
             .spawn()
@@ -127,16 +130,18 @@ mod tests {
 
     #[test]
     fn stream_argv_builds_spawn_command() {
-        let argv = stream_argv("claude", Some("fix the bug"), None, "/work/x", false);
+        let argv = stream_argv("claude", Some("fix the bug"), None, false);
         assert_eq!(argv[0], "claude");
         assert!(argv.contains(&"--forward-subagent-text".to_string()));
         assert!(argv.contains(&"fix the bug".to_string()));
         assert!(!argv.iter().any(|a| a == "--resume"));
+        // Working directory is set via Command::current_dir, never a CLI flag.
+        assert!(!argv.iter().any(|a| a == "--cwd"));
     }
 
     #[test]
     fn stream_argv_builds_resume_command() {
-        let argv = stream_argv("claude", Some("continue"), Some("abc"), "/work/x", true);
+        let argv = stream_argv("claude", Some("continue"), Some("abc"), true);
         let resume_at = argv.iter().position(|a| a == "--resume").unwrap();
         assert_eq!(argv[resume_at + 1], "abc");
     }

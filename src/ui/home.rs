@@ -16,6 +16,7 @@ use super::theme::Palette;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CardRow {
+    pub id: String,
     pub session: SessionId,
     pub name: String,
     pub action: String,
@@ -76,6 +77,7 @@ pub fn build_view(snap: &Snapshot, events: &[StoredEvent], now: Timestamp) -> Ho
         .collect();
     for card in &snap.review_cards {
         view.cards.push(CardRow {
+            id: card.id.clone(),
             session: card.session.clone(),
             name: card.name.clone(),
             action: card.action.clone(),
@@ -194,7 +196,6 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
     } else {
         lines.push(Line::raw("Need Your Review (0)").style(Style::default().fg(pal.dim)));
     }
-
     let section = |title: &str, items: &[SessionRow], collapsed: bool, start_idx: usize| {
         let mut out: Vec<Line> = vec![section_header(title, items.len(), collapsed, pal)];
         if !collapsed {
@@ -222,6 +223,10 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
         out
     };
 
+    // Row indices must match `visible_rows`: only non-collapsed sections
+    // contribute their item count to the running cursor index.
+    let count_section =
+        |items: &[SessionRow], collapsed: bool| if collapsed { 0 } else { items.len() };
     let mut idx = if view.cards.is_empty() { 0 } else { 1 };
     lines.extend(section(
         "Working",
@@ -229,14 +234,14 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
         ui.home.collapsed.working,
         idx,
     ));
-    idx += view.working.len().min(1);
+    idx += count_section(&view.working, ui.home.collapsed.working);
     lines.extend(section(
         "One-off",
         &view.oneoff,
         ui.home.collapsed.oneoff,
         idx,
     ));
-    idx += view.oneoff.len().min(1);
+    idx += count_section(&view.oneoff, ui.home.collapsed.oneoff);
     lines.extend(section(
         "Archive",
         &view.archive,

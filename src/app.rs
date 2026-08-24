@@ -9,14 +9,14 @@ use ratatui::DefaultTerminal;
 
 use crate::config::Config;
 use crate::handoff::run_handoff;
-use crate::model::event::{Event, ResolutionOutcome, SessionId, now_ms};
+use crate::model::event::{Event, ResolutionOutcome, SessionId, Timestamp, now_ms};
 use crate::model::session::{SessionKind, Snapshot, project, session_by_id};
 use crate::model::store::Store;
 use crate::provider::seed::{Scenario, seed};
 use crate::provider::tailer::{TailMeta, Tailer};
 use crate::provider::{Ingest, Provider};
 use crate::ui::complete;
-use crate::ui::home::{build_view, render_home, visible_rows};
+use crate::ui::home::{HomeView, build_view, render_home, visible_rows};
 use crate::ui::keys::{
     Ctx, DiveFocus, DiveState, Effect, HomeFocus, Screen, SectionKind, UiState, handle_key,
     is_archive_key, new_ui_state,
@@ -131,11 +131,12 @@ impl App {
         self.attach_existing();
 
         loop {
+            self.reconcile_deck();
             terminal.draw(|frame| {
                 let area = frame.area();
                 let snap = self.snapshot();
                 let now = now_ms();
-                let view = build_view(&snap, self.store.all(), now);
+                let view = self.view(&snap, now);
                 match self.ui.screen {
                     Screen::Form => crate::ui::home::render_form(frame, area, &self.ui, &palette()),
                     Screen::Rename => crate::ui::home::render_rename(frame, area, &self.ui, &palette()),
@@ -276,10 +277,46 @@ impl App {
         project(self.store.all(), now_ms())
     }
 
+    fn view(&self, snap: &Snapshot, now: Timestamp) -> HomeView {
+        let mut v = build_view(snap, self.store.all(), now);
+        // Present cards in deck_order (fresh cards first, then the rotated
+        // stack), so review-later can cycle the front card to the back.
+        v.cards.sort_by_key(|c| {
+            self.ui
+                .deck_order
+                .iter()
+                .position(|id| id == &c.id)
+                .unwrap_or(usize::MAX)
+        });
+        v
+    }
+
+    fn reconcile_deck(&mut self) {
+        let ids: Vec<String> = self
+            .snapshot()
+            .review_cards
+            .iter()
+            .map(|c| c.id.clone())
+            .collect();
+        let kept: Vec<String> = self
+            .ui
+            .deck_order
+            .iter()
+            .filter(|id| ids.contains(id))
+            .cloned()
+            .collect();
+        let fresh: Vec<String> = ids
+            .iter()
+            .filter(|id| !self.ui.deck_order.contains(id))
+            .cloned()
+            .collect();
+        self.ui.deck_order = [fresh, kept].concat();
+    }
+
     fn refresh_ctx(&self) -> Ctx {
         let snap = self.snapshot();
         let now = now_ms();
-        let view = build_view(&snap, self.store.all(), now);
+        let view = self.view(&snap, now);
         let rows = visible_rows(&view, &self.ui.home.collapsed, &self.ui.home.filter);
         let cards: Vec<SessionId> = view.cards.iter().map(|c| c.session.clone()).collect();
         let working: Vec<SessionId> = view.working.iter().map(|r| r.session.clone()).collect();
@@ -470,36 +507,12 @@ impl App {
                 let kind = crate::handoff::resolve(&self.cfg.terminal);
                 let _ = run_handoff(&kind, &self.cfg.claude_binary, &s, &dir);
             }
-            Effect::ReviewLater(s) => {
-                let snap = self.snapshot();
-                let has_card = snap.review_cards.iter().any(|c| c.session == s);
-                if !has_card {
-                    return Ok(());
-                }
-                let resolved: std::collections::HashSet<String> = self
-                    .store
-                    .all()
-                    .iter()
-                    .filter_map(|st| match &st.event {
-                        Event::Resolution { permission, .. } => Some(permission.clone()),
-                        _ => None,
-                    })
-                    .collect();
-                let pid = self.store.all().iter().find_map(|st| match &st.event {
-                    Event::Permission { session, id, .. }
-                        if session == &s && !resolved.contains(id) =>
-                    {
-                        Some(id.clone())
-                    }
-                    _ => None,
-                });
-                if let Some(pid) = pid {
-                    self.store.append(Event::Resolution {
-                        session: s,
-                        permission: pid,
-                        outcome: ResolutionOutcome::Snoozed,
-                        ts: now_ms(),
-                    })?;
+            Effect::ReviewLater(_s) => {
+                // Cycle the deck: the front card moves to the back. Nothing is
+                // resolved — the session stays a card, not a One-off.
+                if self.ui.deck_order.len() > 1 {
+                    let front = self.ui.deck_order.remove(0);
+                    self.ui.deck_order.push(front);
                 }
             }
             Effect::Kill(s) => {
@@ -711,33 +724,26 @@ mod tests {
     }
 
     #[test]
-    fn review_later_resolves_card() {
+    fn review_later_rotates_deck_not_resolves() {
         let mut a = app();
-        a.apply_effect(Effect::ReviewLater("s2".into())).unwrap();
-        let snap = a.snapshot();
-        assert!(snap.review_cards.is_empty());
-    }
-
-    #[test]
-    fn review_later_cycles_past_already_resolved_permission() {
-        let mut a = app();
-        // Resolve the front card once (snooze), then add a new permission for
-        // the same session and snooze again — the second snooze must hit the
-        // NEW permission, not the already-resolved one.
-        a.apply_effect(Effect::ReviewLater("s2".into())).unwrap();
-        assert!(a.snapshot().review_cards.is_empty());
         a.store
             .append(Event::Permission {
-                session: "s2".into(),
-                id: "p2".into(),
+                session: "s4".into(),
+                id: "p9".into(),
                 action: "second question".into(),
                 risk: crate::model::event::Risk::Low,
                 ts: now_ms(),
             })
             .unwrap();
-        assert_eq!(a.snapshot().review_cards.len(), 1);
-        a.apply_effect(Effect::ReviewLater("s2".into())).unwrap();
-        assert!(a.snapshot().review_cards.is_empty());
+        a.reconcile_deck();
+        assert_eq!(a.ui.deck_order.len(), 2);
+        let before = a.ui.deck_order.clone();
+        a.apply_effect(Effect::ReviewLater("s4".into())).unwrap();
+        // Front card rotated to the back…
+        assert_eq!(a.ui.deck_order[1], before[0]);
+        assert_eq!(a.ui.deck_order[0], before[1]);
+        // …and the card is still queued, not thrown away.
+        assert_eq!(a.snapshot().review_cards.len(), 2);
     }
 
     #[test]

@@ -117,6 +117,7 @@ pub struct UiState {
     pub composer: ComposerState,
     pub form: FormState,
     pub rename: RenameState,
+    pub deck_order: Vec<String>,
     pub toast: Option<String>,
 }
 
@@ -131,6 +132,7 @@ pub fn new_ui_state() -> UiState {
         composer: ComposerState::default(),
         form: FormState::default(),
         rename: RenameState::default(),
+        deck_order: Vec::new(),
         toast: None,
     }
 }

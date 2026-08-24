@@ -46,6 +46,7 @@ pub struct Session {
 #[allow(dead_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewCard {
+    pub id: String,
     pub session: SessionId,
     pub name: String,
     pub action: String,
@@ -232,6 +233,7 @@ pub fn project(events: &[StoredEvent], now: Timestamp) -> Snapshot {
                 return None;
             }
             Some(ReviewCard {
+                id: id.clone(),
                 session: session.clone(),
                 name: s.name.clone(),
                 action: action.clone(),

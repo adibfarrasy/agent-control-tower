@@ -671,17 +671,12 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 Effect::None
             }
             Key::Char('v') => {
+                // Anchor at the end of the chat (newest messages), then k/j
+                // extend the selection backward/forward.
                 let max_start = ctx.stream_total.saturating_sub(ctx.stream_viewport);
-                let cur = if ui.dive.stream_follow {
-                    max_start
-                } else {
-                    ui.dive.stream_cursor.min(max_start)
-                };
-                ui.dive.visual = if ui.dive.visual.is_some() {
-                    None
-                } else {
-                    Some(cur)
-                };
+                ui.dive.stream_follow = true;
+                ui.dive.stream_cursor = max_start;
+                ui.dive.visual = Some(max_start);
                 Effect::None
             }
             Key::Char('y') => {

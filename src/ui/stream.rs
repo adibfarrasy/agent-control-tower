@@ -226,6 +226,6 @@ mod tests {
         };
         let lines = line_for(&l, &super::super::theme::palette());
         assert_eq!(lines.len(), 3);
-        assert_eq!(lines[1].content[0].content, "B) parse file format");
+        assert_eq!(lines[1].spans[0].content, "B) parse file format");
     }
 }

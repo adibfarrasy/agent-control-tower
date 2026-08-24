@@ -43,7 +43,10 @@ pub fn deck_lines(
     } else {
         pal.card_bg
     };
-    let border = Style::default().fg(pal.card_border).bg(bg);
+    let border = Style::default()
+        .fg(pal.card_name)
+        .bg(bg)
+        .add_modifier(Modifier::BOLD);
     let top = Line::raw(format!("┏{}┓", "━".repeat(inner))).style(border);
     let sep = Line::raw(format!("┃{}┃", "━".repeat(inner))).style(border);
     let name = Line::raw(format!(

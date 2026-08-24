@@ -379,12 +379,12 @@ mod tests {
     #[test]
     fn time_axis_places_tick_labels() {
         let pal = super::super::theme::palette();
-        // 60s timeline → ticks at 0s, 30s, 60s.
+        // 60s timeline → ticks every 10s.
         let line = time_axis(0, 60_000, 60, &pal);
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
         assert!(text.contains("0s"), "got {text}");
         assert!(text.contains("30s"), "got {text}");
-        assert!(text.contains("1m"), "got {text}");
+        assert!(text.contains("50s"), "got {text}");
         assert_eq!(text.chars().count(), 60);
     }
 

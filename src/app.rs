@@ -196,7 +196,9 @@ impl App {
                             }
                             None => (now, now, now),
                         };
-                        let (lane_rows, lane_start, lane_end) = lanes(&spans, main_start, main_end, lane_now, 60);
+                        let lane_w = area.width.saturating_sub(4) as usize;
+                        let (lane_rows, lane_start, lane_end) =
+                            lanes(&spans, main_start, main_end, lane_now, lane_w);
                         let stream = match &self.ui.dive_session {
                             Some(sid) => stream_lines(self.store.all(), sid),
                             None => Vec::new(),
@@ -232,6 +234,7 @@ impl App {
                             &lane_rows,
                             lane_start,
                             lane_end,
+                            lane_w,
                             &stream,
                             working,
                             turn_secs,

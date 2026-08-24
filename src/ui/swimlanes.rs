@@ -200,6 +200,7 @@ pub fn render_dive(
     lanes_rows: &[LaneRow],
     lane_start: Timestamp,
     lane_end: Timestamp,
+    lane_w: usize,
     stream: &[StreamLine],
     working: bool,
     turn_secs: u64,
@@ -223,7 +224,7 @@ pub fn render_dive(
     let name_w = max_name.clamp(12, 22);
     let label_w = name_w + 2; // arrow + space
     let gap = 2;
-    lane_lines.push(time_axis(lane_start, lane_end, 60, label_w + gap, pal));
+    lane_lines.push(time_axis(lane_start, lane_end, lane_w, label_w + gap, pal));
     if let Some(dir) = &ui.dive_pending {
         lane_lines.push(
             Line::raw(format!("▸ new session in {dir}"))
@@ -463,6 +464,7 @@ mod tests {
                     &[],
                     0,
                     100,
+                    60,
                     &[],
                     true,
                     3,
@@ -521,6 +523,7 @@ mod tests {
                     &[],
                     0,
                     100,
+                    60,
                     &stream,
                     false,
                     0,

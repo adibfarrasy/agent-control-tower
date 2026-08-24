@@ -614,11 +614,11 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 ui.dive.stream_scroll = ui.dive.stream_scroll.saturating_sub(10);
                 Effect::None
             }
-            Key::Char('k') => {
+            Key::Up | Key::Char('k') => {
                 ui.dive.stream_scroll = ui.dive.stream_scroll.saturating_add(1);
                 Effect::None
             }
-            Key::Char('j') => {
+            Key::Down | Key::Char('j') => {
                 ui.dive.stream_scroll = ui.dive.stream_scroll.saturating_sub(1);
                 Effect::None
             }

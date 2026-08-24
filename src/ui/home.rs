@@ -6,8 +6,8 @@ use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Paragraph};
 
-use crate::model::event::{Risk, SessionId, Timestamp};
-use crate::model::session::{Snapshot, elapsed_label};
+use crate::model::event::{Event, Risk, SessionId, StoredEvent, Timestamp};
+use crate::model::session::{EventExt, SessionStatus, Snapshot, elapsed_label};
 
 use super::deck::deck_lines;
 use super::keys::{HomeFocus, RowRef, SectionKind, Sections, UiState};
@@ -40,16 +40,31 @@ pub struct HomeView {
     pub archive: Vec<SessionRow>,
 }
 
-fn latest_summary(snap: &Snapshot, session: &SessionId) -> String {
-    for c in &snap.review_cards {
-        if &c.session == session {
-            return c.action.clone();
-        }
+fn latest_summary(snap: &Snapshot, events: &[StoredEvent], session: &SessionId) -> String {
+    let status = snap
+        .sessions
+        .iter()
+        .find(|s| &s.id == session)
+        .map(|s| s.status);
+    match status {
+        Some(SessionStatus::Ended) => events
+            .iter()
+            .rev()
+            .find(|st| {
+                st.event.session() == *session
+                    && matches!(st.event, Event::Result { .. } | Event::Error { .. })
+            })
+            .map(|st| match &st.event {
+                Event::Result { text, .. } | Event::Error { text, .. } => text.clone(),
+                _ => String::new(),
+            })
+            .filter(|t| !t.is_empty())
+            .unwrap_or_else(|| "ended".to_string()),
+        _ => "running…".to_string(),
     }
-    "running…".to_string()
 }
 
-pub fn build_view(snap: &Snapshot, now: Timestamp) -> HomeView {
+pub fn build_view(snap: &Snapshot, events: &[StoredEvent], now: Timestamp) -> HomeView {
     let mut view = HomeView::default();
     // Sessions with an unresolved review card show as the card, not in the
     // Working/One-off/Archive lists, so they never appear twice.
@@ -76,7 +91,7 @@ pub fn build_view(snap: &Snapshot, now: Timestamp) -> HomeView {
             session: s.id.clone(),
             name: s.name.clone(),
             dir: s.dir.clone(),
-            summary: latest_summary(snap, &s.id),
+            summary: latest_summary(snap, events, &s.id),
             elapsed: elapsed_label(s.last_activity, now),
         };
         match s.kind {
@@ -375,19 +390,20 @@ mod tests {
     use crate::model::store::Store;
     use crate::provider::seed::{Scenario, seed};
 
-    fn busy_snap(name: &str) -> Snapshot {
+    fn busy_snap(name: &str) -> (Snapshot, Vec<StoredEvent>) {
         let path =
             std::env::temp_dir().join(format!("act-home-{}-{}.jsonl", name, std::process::id()));
         let _ = std::fs::remove_file(&path);
         let mut store = Store::open(&path).unwrap();
         seed(&mut store, Scenario::Busy).unwrap();
-        project(store.all(), now_ms())
+        let events = store.all().to_vec();
+        (project(&events, now_ms()), events)
     }
 
     #[test]
     fn busy_view_orders_sections() {
-        let snap = busy_snap("orders");
-        let view = build_view(&snap, now_ms());
+        let (snap, events) = busy_snap("orders");
+        let view = build_view(&snap, &events, now_ms());
         assert_eq!(view.cards.len(), 1);
         assert!(!view.working.is_empty());
         assert!(!view.oneoff.is_empty());
@@ -396,8 +412,8 @@ mod tests {
 
     #[test]
     fn card_session_not_duplicated_in_lists() {
-        let snap = busy_snap("nodupe");
-        let view = build_view(&snap, now_ms());
+        let (snap, events) = busy_snap("nodupe");
+        let view = build_view(&snap, &events, now_ms());
         let card_session = &view.cards[0].session;
         assert!(!view.oneoff.iter().any(|r| &r.session == card_session));
         assert!(!view.working.iter().any(|r| &r.session == card_session));
@@ -406,8 +422,8 @@ mod tests {
 
     #[test]
     fn collapsed_hides_rows() {
-        let snap = busy_snap("collapsed");
-        let view = build_view(&snap, now_ms());
+        let (snap, events) = busy_snap("collapsed");
+        let view = build_view(&snap, &events, now_ms());
         let mut collapsed = Sections::default();
         collapsed.archive = true;
         let rows = visible_rows(&view, &collapsed, "");
@@ -417,8 +433,8 @@ mod tests {
 
     #[test]
     fn filter_narrows_rows() {
-        let snap = busy_snap("filter");
-        let view = build_view(&snap, now_ms());
+        let (snap, events) = busy_snap("filter");
+        let view = build_view(&snap, &events, now_ms());
         let rows = visible_rows(&view, &Sections::default(), "readme");
         assert!(!rows.is_empty());
         assert!(rows.iter().all(|r| {
@@ -449,8 +465,8 @@ mod tests {
 
     #[test]
     fn render_draws_sections() {
-        let snap = busy_snap("render");
-        let view = build_view(&snap, now_ms());
+        let (snap, events) = busy_snap("render");
+        let view = build_view(&snap, &events, now_ms());
         let ui = super::super::keys::new_ui_state();
         let backend = ratatui::backend::TestBackend::new(80, 40);
         let mut terminal = ratatui::Terminal::new(backend).unwrap();

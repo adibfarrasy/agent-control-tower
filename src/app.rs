@@ -135,7 +135,7 @@ impl App {
                 let area = frame.area();
                 let snap = self.snapshot();
                 let now = now_ms();
-                let view = build_view(&snap, now);
+                let view = build_view(&snap, self.store.all(), now);
                 match self.ui.screen {
                     Screen::Form => crate::ui::home::render_form(frame, area, &self.ui, &palette()),
                     Screen::Help => crate::ui::home::render_help(frame, area, &palette()),
@@ -245,7 +245,7 @@ impl App {
     fn refresh_ctx(&self) -> Ctx {
         let snap = self.snapshot();
         let now = now_ms();
-        let view = build_view(&snap, now);
+        let view = build_view(&snap, self.store.all(), now);
         let rows = visible_rows(&view, &self.ui.home.collapsed, &self.ui.home.filter);
         let cards: Vec<SessionId> = view.cards.iter().map(|c| c.session.clone()).collect();
         let working: Vec<SessionId> = view.working.iter().map(|r| r.session.clone()).collect();

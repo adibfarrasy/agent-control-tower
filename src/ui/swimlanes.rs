@@ -171,9 +171,11 @@ fn bar(
     let start_col = ((start.saturating_sub(min_start)) * width as u64 / range) as usize;
     let end_col = ((end.saturating_sub(min_start)) * width as u64 / range) as usize;
     let end_col = end_col.min(width.saturating_sub(1)).max(start_col);
-    let mut chars: Vec<char> = vec!['·'; width];
+    // Block glyphs (░ idle, █ active) are guaranteed full-cell width in
+    // monospace terminals; · and ■ render at inconsistent widths in many fonts.
+    let mut chars: Vec<char> = vec!['░'; width];
     for slot in chars.iter_mut().take(end_col + 1).skip(start_col) {
-        *slot = '■';
+        *slot = '█';
     }
     chars.into_iter().collect()
 }

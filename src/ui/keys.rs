@@ -47,8 +47,9 @@ pub struct DiveState {
     pub lanes_sel: usize,
     pub lanes_scroll: usize,
     pub branch: Option<String>,
-    pub stream_scroll: usize,
+    pub stream_cursor: usize,
     pub stream_follow: bool,
+    pub visual: Option<usize>,
 }
 
 impl Default for DiveState {
@@ -58,8 +59,9 @@ impl Default for DiveState {
             lanes_sel: 0,
             lanes_scroll: 0,
             branch: None,
-            stream_scroll: 0,
+            stream_cursor: 0,
             stream_follow: true,
+            visual: None,
         }
     }
 }
@@ -177,10 +179,24 @@ pub enum Effect {
     OpenForm,
     Kill(SessionId),
     CopyTranscript(SessionId),
+    CopyRange {
+        session: SessionId,
+        start: usize,
+        end: usize,
+    },
     Rename(SessionId),
-    RenameSubmit { session: SessionId, name: String },
-    Spawn { prompt: String, dir: String },
-    FollowUp { session: SessionId, prompt: String },
+    RenameSubmit {
+        session: SessionId,
+        name: String,
+    },
+    Spawn {
+        prompt: String,
+        dir: String,
+    },
+    FollowUp {
+        session: SessionId,
+        prompt: String,
+    },
     DiveBranch(String),
     FocusLanes,
 }
@@ -550,33 +566,21 @@ fn handle_switcher(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
 }
 
 pub fn scroll_stream(ui: &mut UiState, key: &Key, ctx: &Ctx) {
-    let max_scroll = ctx.stream_total.saturating_sub(ctx.stream_viewport);
+    let max_start = ctx.stream_total.saturating_sub(ctx.stream_viewport);
     let cur = if ui.dive.stream_follow {
-        max_scroll
+        max_start
     } else {
-        ui.dive.stream_scroll.min(max_scroll)
+        ui.dive.stream_cursor.min(max_start)
     };
-    match key {
-        Key::Up | Key::Char('k') => {
-            ui.dive.stream_scroll = cur.saturating_sub(1);
-            ui.dive.stream_follow = false;
-        }
-        Key::Down | Key::Char('j') => {
-            let new = (cur + 1).min(max_scroll);
-            ui.dive.stream_scroll = new;
-            ui.dive.stream_follow = new >= max_scroll;
-        }
-        Key::PageUp => {
-            ui.dive.stream_scroll = cur.saturating_sub(10);
-            ui.dive.stream_follow = false;
-        }
-        Key::PageDown => {
-            let new = (cur + 10).min(max_scroll);
-            ui.dive.stream_scroll = new;
-            ui.dive.stream_follow = new >= max_scroll;
-        }
-        _ => {}
-    }
+    let new = match key {
+        Key::Up | Key::Char('k') => cur.saturating_sub(1),
+        Key::Down | Key::Char('j') => (cur + 1).min(max_start),
+        Key::PageUp => cur.saturating_sub(10),
+        Key::PageDown => (cur + 10).min(max_start),
+        _ => cur,
+    };
+    ui.dive.stream_cursor = new;
+    ui.dive.stream_follow = new >= max_start;
 }
 
 fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
@@ -666,6 +670,52 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 scroll_stream(ui, key, ctx);
                 Effect::None
             }
+            Key::Char('v') => {
+                let max_start = ctx.stream_total.saturating_sub(ctx.stream_viewport);
+                let cur = if ui.dive.stream_follow {
+                    max_start
+                } else {
+                    ui.dive.stream_cursor.min(max_start)
+                };
+                ui.dive.visual = if ui.dive.visual.is_some() {
+                    None
+                } else {
+                    Some(cur)
+                };
+                Effect::None
+            }
+            Key::Char('y') => {
+                let Some(anchor) = ui.dive.visual else {
+                    return Effect::None;
+                };
+                let max_start = ctx.stream_total.saturating_sub(ctx.stream_viewport);
+                let cur = if ui.dive.stream_follow {
+                    max_start
+                } else {
+                    ui.dive.stream_cursor.min(max_start)
+                };
+                let Some(sid) = session else {
+                    return Effect::None;
+                };
+                ui.dive.visual = None;
+                Effect::CopyRange {
+                    session: sid,
+                    start: anchor,
+                    end: cur,
+                }
+            }
+            Key::Esc => {
+                if ui.dive.visual.is_some() {
+                    // Cancel visual selection first; a second Esc leaves the dive.
+                    ui.dive.visual = None;
+                    Effect::None
+                } else {
+                    ui.screen = Screen::Home;
+                    ui.home.focus = HomeFocus::List;
+                    ui.dive_session = None;
+                    Effect::None
+                }
+            }
             Key::Ctrl('g') => Effect::FocusLanes,
             Key::Char('i') => {
                 ui.dive.focus = DiveFocus::Composer;
@@ -681,12 +731,6 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
             },
             Key::Char('?') => {
                 ui.screen = Screen::Help;
-                Effect::None
-            }
-            Key::Esc => {
-                ui.screen = Screen::Home;
-                ui.home.focus = HomeFocus::List;
-                ui.dive_session = None;
                 Effect::None
             }
             _ => Effect::None,
@@ -1054,7 +1098,7 @@ mod tests {
             &ctx(),
         );
         assert!(!ui.dive.stream_follow);
-        assert_eq!(ui.dive.stream_scroll, 79); // max_scroll(80) - 1
+        assert_eq!(ui.dive.stream_cursor, 79); // max_scroll(80) - 1
         // j scrolls down (newer): back to following the latest.
         handle_key(
             &mut ui,
@@ -1067,6 +1111,48 @@ mod tests {
         assert!(!ui.dive.stream_follow);
         handle_key(&mut ui, &key(KeyCode::Down, KeyModifiers::NONE), &ctx());
         assert!(ui.dive.stream_follow);
+    }
+
+    #[test]
+    fn visual_mode_copies_selection() {
+        let mut ui = new_ui_state();
+        ui.screen = Screen::Dive;
+        ui.dive.focus = DiveFocus::Stream;
+        ui.dive_session = Some("s1".into());
+        // Enter visual at the bottom (cursor = max_start = 80).
+        handle_key(
+            &mut ui,
+            &key(KeyCode::Char('v'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert_eq!(ui.dive.visual, Some(80));
+        // Move up 3 lines.
+        handle_key(
+            &mut ui,
+            &key(KeyCode::Char('k'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        handle_key(
+            &mut ui,
+            &key(KeyCode::Char('k'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        handle_key(
+            &mut ui,
+            &key(KeyCode::Char('k'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert_eq!(ui.dive.stream_cursor, 77);
+        // yank copies rows 77..80.
+        let effect = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('y'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert!(
+            matches!(effect, Effect::CopyRange { start, end, .. } if start.min(end) == 77 && start.max(end) == 80)
+        );
+        assert_eq!(ui.dive.visual, None);
     }
 
     #[test]

@@ -616,6 +616,37 @@ impl App {
                     "copy failed".into()
                 });
             }
+            Effect::CopyRange {
+                session,
+                start,
+                end,
+            } => {
+                let content_w = self.last_width.saturating_sub(3).max(1) as usize;
+                let rows = crate::ui::stream::wrapped_lines(
+                    &stream_lines(self.store.all(), &session),
+                    &crate::ui::theme::palette(),
+                    content_w,
+                );
+                let (lo, hi) = (start.min(end), start.max(end));
+                let text: String = rows
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| *i >= lo && *i <= hi)
+                    .map(|(_, l)| {
+                        l.spans
+                            .iter()
+                            .map(|s| s.content.as_ref())
+                            .collect::<String>()
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                let copied = copy_to_clipboard(&text);
+                self.ui.toast = Some(if copied {
+                    format!("copied {}-{}", lo, hi)
+                } else {
+                    "copy failed".into()
+                });
+            }
             Effect::Rename(s) => {
                 let current = session_by_id(&self.snapshot(), &s)
                     .map(|x| x.name.clone())

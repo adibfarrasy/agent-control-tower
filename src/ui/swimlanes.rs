@@ -201,14 +201,33 @@ pub fn render_dive(
     let max_lines = stream_area.height.saturating_sub(2) as usize;
     let max_start = total_rows.saturating_sub(max_lines);
     // Following (default) anchors to the latest rows; once the user scrolls
-    // up, the window is pinned to an absolute row so new messages append
-    // below instead of yanking the view.
-    let start_row = if ui.dive.stream_follow {
+    // up, the window is pinned to the cursor row so new messages append below
+    // instead of yanking the view.
+    let cursor = if ui.dive.stream_follow {
         max_start
     } else {
-        ui.dive.stream_scroll.min(max_start)
+        ui.dive.stream_cursor.min(max_start)
     };
-    let visible = wrapped[start_row..].to_vec();
+    let start_row = cursor;
+    // Visual selection range (absolute rows), for highlighting.
+    let selection = ui.dive.visual.map(|anchor| {
+        let lo = anchor.min(cursor);
+        let hi = anchor.max(cursor);
+        (lo, hi)
+    });
+    let mut visible: Vec<Line> = wrapped[start_row..].to_vec();
+    if let Some((lo, hi)) = selection {
+        for (acc, row) in (start_row..).zip(visible.iter_mut()) {
+            if acc > hi {
+                break;
+            }
+            if acc >= lo {
+                *row = row
+                    .clone()
+                    .patch_style(Style::default().bg(pal.card_bg_sel).fg(pal.card_name));
+            }
+        }
+    }
     frame.render_widget(block, stream_area);
     frame.render_widget(
         Paragraph::new(visible).wrap(Wrap { trim: false }),

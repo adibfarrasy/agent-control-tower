@@ -91,25 +91,26 @@ pub fn lanes(
 }
 
 /// A Chrome-style time axis row: tick labels placed at their actual timeline
-/// columns, e.g. `0s    30s   1m    1m30s`.
+/// columns, offset past the lane label column so ticks align with the bars.
 pub fn time_axis(
     range_start: Timestamp,
     range_end: Timestamp,
     width: usize,
+    offset: usize,
     pal: &Palette,
 ) -> Line<'static> {
     let dur = range_end.saturating_sub(range_start).max(1);
     let secs = dur / 1000;
     let step_secs = nice_step(secs.max(1));
-    let mut s = String::new();
+    let mut s = " ".repeat(offset);
     let mut t = 0u64;
     loop {
         let tick = range_start + t * 1000;
         if tick > range_end {
             break;
         }
-        let col = (t * 1000 * width as u64 / dur) as usize;
-        if col >= width {
+        let col = offset + (t * 1000 * width as u64 / dur) as usize;
+        if col >= offset + width {
             break;
         }
         if col >= s.chars().count() {
@@ -118,7 +119,7 @@ pub fn time_axis(
         }
         t += step_secs;
     }
-    while s.chars().count() < width {
+    while s.chars().count() < offset + width {
         s.push('\u{00a0}');
     }
     Line::raw(s).style(Style::default().fg(pal.timeline_axis))
@@ -211,7 +212,15 @@ pub fn render_dive(
     .areas(area);
     let mut lane_lines: Vec<Line> =
         vec![Line::raw("swimlanes — Ctrl+G toggle focus").style(Style::default().fg(pal.dim))];
-    lane_lines.push(time_axis(lane_start, lane_end, 60, pal));
+    // Fixed label column so every bar starts at the same x and the time axis
+    // aligns with the bars (Chrome waterfall style).
+    let mut max_name = 10usize;
+    for lane in lanes_rows {
+        max_name = max_name.max(lane.agent_type.chars().count());
+    }
+    let name_w = max_name.clamp(12, 22);
+    let label_w = name_w + 2; // arrow + space
+    lane_lines.push(time_axis(lane_start, lane_end, 60, label_w, pal));
     if let Some(dir) = &ui.dive_pending {
         lane_lines.push(
             Line::raw(format!("▸ new session in {dir}"))
@@ -232,11 +241,11 @@ pub fn render_dive(
         let indent = "  ".repeat(lane.depth);
         let selected = ui.dive.focus == DiveFocus::Lanes && ui.dive.lanes_sel == i;
         let arrow = if selected { "▸" } else { " " };
-        let mut line = format!(
-            "{indent}{arrow} {name} {bar}",
-            name = lane.agent_type,
-            bar = lane.bar
-        );
+        let mut label = format!("{indent}{arrow} {}", lane.agent_type);
+        while label.chars().count() < label_w {
+            label.push(' ');
+        }
+        let mut line = format!("{label}{bar}", bar = lane.bar);
         if let Some(summary) = &lane.summary {
             line.push_str(&format!("  {summary}"));
         } else {
@@ -379,13 +388,33 @@ mod tests {
     #[test]
     fn time_axis_places_tick_labels() {
         let pal = super::super::theme::palette();
-        // 60s timeline → ticks every 10s.
-        let line = time_axis(0, 60_000, 60, &pal);
+        // 60s timeline → ticks every 10s, offset past the label column.
+        let line = time_axis(0, 60_000, 60, 15, &pal);
         let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(text.starts_with(&" ".repeat(15)), "label column not padded");
         assert!(text.contains("0s"), "got {text}");
         assert!(text.contains("30s"), "got {text}");
         assert!(text.contains("50s"), "got {text}");
-        assert_eq!(text.chars().count(), 60);
+        assert_eq!(text.chars().count(), 15 + 60);
+    }
+
+    #[test]
+    fn dbg_print_bars() {
+        let path = std::env::temp_dir().join(format!("act-dbg-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let mut store = crate::model::store::Store::open(&path).unwrap();
+        crate::provider::seed::seed(&mut store, crate::provider::seed::Scenario::Busy).unwrap();
+        let snap = crate::model::session::project(store.all(), crate::model::event::now_ms());
+        let spans = snap
+            .subagents
+            .get(&"s1".to_string())
+            .cloned()
+            .unwrap_or_default();
+        let now = crate::model::event::now_ms();
+        let (rows, _, _) = lanes(&spans, now - 3_600_000, now, now, 60);
+        for r in &rows {
+            println!("DBG {}: {}", r.agent_type, r.bar);
+        }
     }
 
     #[test]

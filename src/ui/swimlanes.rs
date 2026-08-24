@@ -144,7 +144,7 @@ pub fn render_dive(
 
     let stream_lines: Vec<Line> = stream
         .iter()
-        .map(|l| super::stream::line_for(l, pal))
+        .flat_map(|l| super::stream::line_for(l, pal))
         .collect();
     frame.render_widget(
         Paragraph::new(stream_lines)

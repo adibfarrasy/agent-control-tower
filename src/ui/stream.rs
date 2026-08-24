@@ -114,7 +114,7 @@ pub fn stream_lines(events: &[StoredEvent], session: &SessionId) -> Vec<StreamLi
     out
 }
 
-pub fn line_for(line: &StreamLine, pal: &Palette) -> Line<'static> {
+pub fn line_for(line: &StreamLine, pal: &Palette) -> Vec<Line<'static>> {
     let style = match line.tone {
         StreamTone::Prompt => Style::default().fg(pal.accent).add_modifier(Modifier::BOLD),
         StreamTone::Agent => Style::default(),
@@ -128,7 +128,12 @@ pub fn line_for(line: &StreamLine, pal: &Palette) -> Line<'static> {
         StreamTone::Result => Style::default().fg(pal.ok),
         StreamTone::Meta => Style::default().fg(pal.dim),
     };
-    Line::styled(line.text.clone(), style)
+    // The agent's text carries real newlines (e.g. a list of options); a single
+    // ratatui Line drops them, so split into one Line per line.
+    line.text
+        .split('\n')
+        .map(|part| Line::styled(part.to_string(), style))
+        .collect()
 }
 
 #[cfg(test)]
@@ -211,5 +216,16 @@ mod tests {
         ];
         let lines = stream_lines(&events, &"s1".into());
         assert_eq!(lines.len(), 1);
+    }
+
+    #[test]
+    fn line_for_splits_embedded_newlines() {
+        let l = StreamLine {
+            text: "A) CLI shell\nB) parse file format\nC) full engine".into(),
+            tone: StreamTone::Agent,
+        };
+        let lines = line_for(&l, &super::super::theme::palette());
+        assert_eq!(lines.len(), 3);
+        assert_eq!(lines[1].content[0].content, "B) parse file format");
     }
 }

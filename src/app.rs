@@ -476,15 +476,28 @@ impl App {
                 if !has_card {
                     return Ok(());
                 }
+                let resolved: std::collections::HashSet<String> = self
+                    .store
+                    .all()
+                    .iter()
+                    .filter_map(|st| match &st.event {
+                        Event::Resolution { permission, .. } => Some(permission.clone()),
+                        _ => None,
+                    })
+                    .collect();
                 let pid = self.store.all().iter().find_map(|st| match &st.event {
-                    Event::Permission { session, id, .. } if session == &s => Some(id.clone()),
+                    Event::Permission { session, id, .. }
+                        if session == &s && !resolved.contains(id) =>
+                    {
+                        Some(id.clone())
+                    }
                     _ => None,
                 });
                 if let Some(pid) = pid {
                     self.store.append(Event::Resolution {
                         session: s,
                         permission: pid,
-                        outcome: crate::model::event::ResolutionOutcome::Snoozed,
+                        outcome: ResolutionOutcome::Snoozed,
                         ts: now_ms(),
                     })?;
                 }
@@ -703,6 +716,28 @@ mod tests {
         a.apply_effect(Effect::ReviewLater("s2".into())).unwrap();
         let snap = a.snapshot();
         assert!(snap.review_cards.is_empty());
+    }
+
+    #[test]
+    fn review_later_cycles_past_already_resolved_permission() {
+        let mut a = app();
+        // Resolve the front card once (snooze), then add a new permission for
+        // the same session and snooze again — the second snooze must hit the
+        // NEW permission, not the already-resolved one.
+        a.apply_effect(Effect::ReviewLater("s2".into())).unwrap();
+        assert!(a.snapshot().review_cards.is_empty());
+        a.store
+            .append(Event::Permission {
+                session: "s2".into(),
+                id: "p2".into(),
+                action: "second question".into(),
+                risk: crate::model::event::Risk::Low,
+                ts: now_ms(),
+            })
+            .unwrap();
+        assert_eq!(a.snapshot().review_cards.len(), 1);
+        a.apply_effect(Effect::ReviewLater("s2".into())).unwrap();
+        assert!(a.snapshot().review_cards.is_empty());
     }
 
     #[test]

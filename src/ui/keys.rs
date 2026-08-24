@@ -156,6 +156,7 @@ pub enum Effect {
     Handoff(SessionId),
     ReviewLater(SessionId),
     OpenForm,
+    Kill(SessionId),
     Spawn { prompt: String, dir: String },
     FollowUp { session: SessionId, prompt: String },
     DiveBranch(String),
@@ -396,6 +397,17 @@ fn handle_home_list(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 Effect::ReviewLater(row.session.clone())
             } else {
                 Effect::None
+            }
+        }
+        Key::Char('x') => {
+            let Some(row) = ctx.rows.get(ui.home.cursor) else {
+                return Effect::None;
+            };
+            match row.section {
+                SectionKind::Working | SectionKind::OneOff | SectionKind::Deck => {
+                    Effect::Kill(row.session.clone())
+                }
+                SectionKind::Archive => Effect::None,
             }
         }
         Key::Char('1') => Effect::ToggleSection(SectionKind::Working),

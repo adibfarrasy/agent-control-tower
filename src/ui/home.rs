@@ -304,12 +304,12 @@ pub fn render_help(frame: &mut Frame, area: Rect, pal: &Palette) {
             pal.border,
         ),
         (
-            "  n new session (pick dir)   / filter sessions",
+            "  x kill selected session    / filter sessions",
             Modifier::empty(),
             pal.border,
         ),
         (
-            "  i composer (type a task)   Tab switch session",
+            "  n new session (pick dir)   i composer (type a task)",
             Modifier::empty(),
             pal.border,
         ),

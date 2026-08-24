@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Seek, SeekFrom};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -35,9 +35,26 @@ impl Tailer {
         tx: Sender<Ingest>,
         stop: Arc<AtomicBool>,
     ) -> Tailer {
+        // Open + seek synchronously so callers (and tests) know the tailer is
+        // positioned before any line is written after `start` returns.
+        let mut reader = match File::open(&path) {
+            Ok(f) => BufReader::new(f),
+            Err(_) => {
+                return Tailer {
+                    stop,
+                    handle: thread::spawn(|| {}),
+                };
+            }
+        };
+        // For an existing session (attach after restart, or a follow-up) the
+        // whole history is already persisted in the store; stream only NEW
+        // lines so we never re-append duplicates.
+        if meta.session_id.is_some() {
+            let _ = reader.seek(SeekFrom::End(0));
+        }
         let thread_stop = stop.clone();
         let handle = thread::spawn(move || {
-            let _ = tail_loop(&thread_stop, &path, &out_dir, &meta, &tx);
+            let _ = tail_loop(&thread_stop, &mut reader, &path, &out_dir, &meta, &tx);
         });
         Tailer { stop, handle }
     }
@@ -50,13 +67,12 @@ impl Tailer {
 #[allow(dead_code)]
 fn tail_loop(
     stop: &AtomicBool,
+    reader: &mut BufReader<File>,
     path: &std::path::Path,
     out_dir: &std::path::Path,
     meta: &TailMeta,
     tx: &Sender<Ingest>,
 ) -> std::io::Result<()> {
-    let file = File::open(path)?;
-    let mut reader = BufReader::new(file);
     let mut carry = String::new();
     let mut spawned: HashSet<String> = HashSet::new();
     let mut session_id = meta.session_id.clone();

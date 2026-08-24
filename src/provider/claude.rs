@@ -21,6 +21,9 @@ impl ClaudeProvider {
 }
 
 #[allow(dead_code)]
+pub const PROTOCOL: &str = "When you end a turn because you are waiting for the user to answer a question or make a decision, make your final message end with exactly one line: [tower:waiting] <the one-line question>. Nothing after that line.";
+
+#[allow(dead_code)]
 pub fn stream_argv(
     binary: &str,
     prompt: Option<&str>,
@@ -40,6 +43,8 @@ pub fn stream_argv(
         "stream-json".to_string(),
         "--verbose".to_string(),
         "--forward-subagent-text".to_string(),
+        "--append-system-prompt".to_string(),
+        PROTOCOL.to_string(),
     ]);
     argv
 }
@@ -137,6 +142,12 @@ mod tests {
         assert!(!argv.iter().any(|a| a == "--resume"));
         // Working directory is set via Command::current_dir, never a CLI flag.
         assert!(!argv.iter().any(|a| a == "--cwd"));
+        // Protocol injected via --append-system-prompt.
+        let idx = argv
+            .iter()
+            .position(|a| a == "--append-system-prompt")
+            .unwrap();
+        assert!(argv[idx + 1].contains("[tower:waiting]"));
     }
 
     #[test]

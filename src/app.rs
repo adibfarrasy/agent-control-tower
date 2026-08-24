@@ -9,7 +9,7 @@ use ratatui::DefaultTerminal;
 
 use crate::config::Config;
 use crate::handoff::run_handoff;
-use crate::model::event::{Event, SessionId, now_ms};
+use crate::model::event::{Event, ResolutionOutcome, SessionId, now_ms};
 use crate::model::session::{SessionKind, Snapshot, project, session_by_id};
 use crate::model::store::Store;
 use crate::provider::seed::{Scenario, seed};
@@ -28,6 +28,7 @@ use crate::ui::theme::palette;
 #[derive(Debug, Clone)]
 pub struct PendingSession {
     pub pid: Option<u32>,
+    pub prompt: Option<String>,
 }
 
 pub struct App {
@@ -38,6 +39,7 @@ pub struct App {
     pub pids: HashMap<SessionId, u32>,
     pub tailers: HashMap<String, Tailer>,
     pub pending: HashMap<PathBuf, PendingSession>,
+    pub first_prompt: HashMap<SessionId, String>,
     pub tx: Sender<Ingest>,
     pub stop: Arc<AtomicBool>,
     pub sessions_dir: PathBuf,
@@ -73,6 +75,7 @@ impl App {
             pids: HashMap::new(),
             tailers: HashMap::new(),
             pending: HashMap::new(),
+            first_prompt: HashMap::new(),
             tx,
             stop: Arc::new(AtomicBool::new(false)),
             sessions_dir,
@@ -275,6 +278,11 @@ impl App {
                     if let Some(pid) = pending.pid {
                         self.pids.insert(session.clone(), pid);
                     }
+                    if let Some(prompt) = pending.prompt
+                        && !prompt.is_empty()
+                    {
+                        self.first_prompt.insert(session.clone(), prompt);
+                    }
                 } else {
                     let pid = std::fs::read_to_string(file.with_extension("pid"))
                         .ok()
@@ -283,16 +291,39 @@ impl App {
                         self.pids.insert(session.clone(), pid);
                     }
                 }
-                self.tailers.remove(&file.to_string_lossy().to_string());
+                // Re-key the running tailer under the resolved session id so
+                // follow-ups can reuse it instead of spawning a duplicate.
+                let pending_key = file.to_string_lossy().to_string();
+                if let Some(t) = self.tailers.remove(&pending_key) {
+                    self.tailers.insert(session.clone(), t);
+                }
                 if self.spawn_dive_file.as_ref() == Some(&file) {
-                    self.ui.dive_session = Some(session);
+                    self.ui.dive_session = Some(session.clone());
                     self.ui.dive_pending = None;
                     self.spawn_dive_file = None;
                 }
             }
-            Ingest::Events { events, .. } => {
+            Ingest::Events { session, events } => {
+                // Emit the user's first prompt right after the session identity
+                // event, before the agent's reply.
+                let mut pending_prompt = self.first_prompt.remove(&session);
                 for event in events {
+                    let is_created = matches!(event, Event::SessionCreated { .. });
                     let _ = self.store.append(event);
+                    if is_created && let Some(prompt) = pending_prompt.take() {
+                        let _ = self.store.append(Event::User {
+                            session: session.clone(),
+                            text: prompt,
+                            ts: now_ms(),
+                        });
+                    }
+                }
+                if let Some(prompt) = pending_prompt {
+                    let _ = self.store.append(Event::User {
+                        session,
+                        text: prompt,
+                        ts: now_ms(),
+                    });
                 }
             }
         }
@@ -315,6 +346,32 @@ impl App {
 
     fn is_mock(&self) -> bool {
         self.provider.display_name() == "mock"
+    }
+
+    fn resolve_open_permissions(&mut self, session: &SessionId) -> io::Result<()> {
+        let open: Vec<String> = self
+            .store
+            .all()
+            .iter()
+            .filter_map(|st| match &st.event {
+                Event::Permission { session: s, id, .. } if s == session => {
+                    let resolved = self.store.all().iter().any(|r| {
+                        matches!(&r.event, Event::Resolution { permission, .. } if permission == id)
+                    });
+                    if resolved { None } else { Some(id.clone()) }
+                }
+                _ => None,
+            })
+            .collect();
+        for id in open {
+            self.store.append(Event::Resolution {
+                session: session.clone(),
+                permission: id,
+                outcome: ResolutionOutcome::Instructed,
+                ts: now_ms(),
+            })?;
+        }
+        Ok(())
     }
 
     fn apply_effect(&mut self, effect: Effect) -> io::Result<()> {
@@ -397,6 +454,19 @@ impl App {
                     })?;
                 }
             }
+            Effect::Kill(s) => {
+                if self.is_mock() {
+                    self.ui.toast = Some(format!("killed {s} (mock)"));
+                } else {
+                    let _ = self.provider.kill(&s);
+                    self.store.append(Event::Error {
+                        session: s,
+                        text: "session killed by user".into(),
+                        ts: now_ms(),
+                    })?;
+                    self.ui.toast = Some("killed".into());
+                }
+            }
             Effect::OpenForm => {
                 self.ui.screen = Screen::Form;
                 self.ui.home.focus = HomeFocus::Form;
@@ -422,10 +492,9 @@ impl App {
                         ts: now_ms(),
                     })?;
                     if !prompt.is_empty() {
-                        self.store.append(Event::Agent {
+                        self.store.append(Event::User {
                             session: id.clone(),
-                            text: format!("running: {prompt}"),
-                            subagent: None,
+                            text: prompt,
                             ts: now_ms(),
                         })?;
                     }
@@ -438,8 +507,13 @@ impl App {
                     } else {
                         let handle = self.provider.spawn_session(&prompt, &dir);
                         if let Ok(handle) = handle {
-                            self.pending
-                                .insert(handle.file.clone(), PendingSession { pid: handle.pid });
+                            self.pending.insert(
+                                handle.file.clone(),
+                                PendingSession {
+                                    pid: handle.pid,
+                                    prompt: Some(prompt),
+                                },
+                            );
                             self.spawn_dive_file = Some(handle.file.clone());
                             self.start_tailer(
                                 handle.file,
@@ -463,6 +537,13 @@ impl App {
                 };
             }
             Effect::FollowUp { session, prompt } => {
+                // The tower sent this prompt; show it as a user line.
+                self.store.append(Event::User {
+                    session: session.clone(),
+                    text: prompt.clone(),
+                    ts: now_ms(),
+                })?;
+                self.resolve_open_permissions(&session)?;
                 if self.is_mock() {
                     self.store.append(Event::Agent {
                         session: session.clone(),
@@ -474,9 +555,16 @@ impl App {
                     let dir = session_by_id(&self.snapshot(), &session)
                         .map(|s| s.dir.clone())
                         .unwrap_or_default();
-                    if let Ok(handle) = self.provider.follow_up(&session, &prompt, &dir) {
-                        self.pending
-                            .insert(handle.file.clone(), PendingSession { pid: handle.pid });
+                    // Reuse a still-running tailer for this session; only start
+                    // a new one (seeking past history) if the old one finished.
+                    let tailer_alive = self
+                        .tailers
+                        .get(&session)
+                        .map(|t| !t.handle.is_finished())
+                        .unwrap_or(false);
+                    if !tailer_alive
+                        && let Ok(handle) = self.provider.follow_up(&session, &prompt, &dir)
+                    {
                         self.start_tailer(
                             handle.file,
                             TailMeta {
@@ -523,6 +611,7 @@ mod tests {
             pids: HashMap::new(),
             tailers: HashMap::new(),
             pending: HashMap::new(),
+            first_prompt: HashMap::new(),
             tx,
             stop: Arc::new(AtomicBool::new(false)),
             sessions_dir: std::env::temp_dir()

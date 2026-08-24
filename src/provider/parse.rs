@@ -5,6 +5,11 @@ use serde_json::Value;
 
 use crate::model::event::{Event, Risk, SessionId, Timestamp};
 
+// Protocol marker we inject via --append-system-prompt. When the agent ends a
+// turn waiting for the user's decision, its final message carries this marker
+// so we can surface a card without parsing claude's own status fields.
+pub const WAITING_MARKER: &str = "[tower:waiting]";
+
 #[derive(Debug)]
 #[allow(dead_code)]
 pub enum ParsedLine {
@@ -72,6 +77,21 @@ fn risk_for_tool(tool_name: Option<&str>) -> Risk {
     }
 }
 
+fn strip_waiting_marker(text: &str) -> Option<String> {
+    for line in text.lines() {
+        let l = line.trim();
+        if let Some(q) = l.strip_prefix(WAITING_MARKER) {
+            let q = q.trim();
+            return Some(if q.is_empty() {
+                "waiting for your input".to_string()
+            } else {
+                q.to_string()
+            });
+        }
+    }
+    None
+}
+
 #[allow(dead_code)]
 pub fn parse_line(
     line: &str,
@@ -111,22 +131,29 @@ pub fn parse_line(
                     };
                     match bt {
                         "text" => {
+                            // User-role text is claude-internal chatter (skill
+                            // output, forwarded subagent turns). The tower emits
+                            // its own User events for the user's real prompts.
+                            if kind != "assistant" {
+                                continue;
+                            }
                             let text = block.get("text").and_then(|v| v.as_str()).unwrap_or("");
-                            let event = if kind == "user" {
-                                Event::User {
+                            if let Some(question) = strip_waiting_marker(text) {
+                                events.push(Event::Permission {
                                     session: String::new(),
-                                    text: text.to_string(),
+                                    id: format!("perm-{now}"),
+                                    action: question,
+                                    risk: Risk::Low,
                                     ts: now,
-                                }
+                                });
                             } else {
-                                Event::Agent {
+                                events.push(Event::Agent {
                                     session: String::new(),
                                     text: text.to_string(),
                                     subagent: parent_id.clone(),
                                     ts: now,
-                                }
-                            };
-                            events.push(event);
+                                });
+                            }
                         }
                         "tool_use" => {
                             let name = block.get("name").and_then(|v| v.as_str()).unwrap_or("");
@@ -337,5 +364,29 @@ mod tests {
     fn unknown_types_are_ignored() {
         let parsed = parse_line(r#"{"type":"unknown_thang"}"#, 1000, &HashSet::new()).unwrap();
         assert!(matches!(parsed, ParsedLine::Ignored));
+    }
+
+    #[test]
+    fn waiting_marker_produces_permission_card() {
+        let line = r#"{"type":"assistant","message":{"id":"m9","parent_tool_use_id":null,"content":[{"type":"text","text":"[tower:waiting] Which goal drives this, A or B?"}]}}"#;
+        let parsed = parse_line(line, 1000, &HashSet::new()).unwrap();
+        let ParsedLine::Events(events) = parsed else {
+            panic!("expected events")
+        };
+        assert_eq!(events.len(), 1);
+        let Event::Permission { action, .. } = &events[0] else {
+            panic!("expected permission")
+        };
+        assert_eq!(action, "Which goal drives this, A or B?");
+    }
+
+    #[test]
+    fn user_role_text_is_not_surfaced() {
+        let line = r#"{"type":"user","message":{"id":"m10","parent_tool_use_id":null,"content":[{"type":"text","text":"Base directory for this skill: /x"}]}}"#;
+        let parsed = parse_line(line, 1000, &HashSet::new()).unwrap();
+        assert!(
+            matches!(parsed, ParsedLine::Ignored),
+            "user text must not surface"
+        );
     }
 }

@@ -51,6 +51,11 @@ pub enum Event {
         dir: String,
         ts: Timestamp,
     },
+    SessionRenamed {
+        session: SessionId,
+        name: String,
+        ts: Timestamp,
+    },
     User {
         session: SessionId,
         text: String,

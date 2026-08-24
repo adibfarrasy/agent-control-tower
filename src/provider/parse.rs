@@ -5,10 +5,11 @@ use serde_json::Value;
 
 use crate::model::event::{Event, Risk, SessionId, Timestamp};
 
-// Protocol marker we inject via --append-system-prompt. When the agent ends a
+// Protocol markers injected via --append-system-prompt. When the agent ends a
 // turn waiting for the user's decision, its final message carries this marker
 // so we can surface a card without parsing claude's own status fields.
 pub const WAITING_MARKER: &str = "[tower:waiting]";
+pub const TITLE_MARKER: &str = "[tower:title]";
 
 #[derive(Debug)]
 #[allow(dead_code)]
@@ -94,6 +95,29 @@ fn strip_waiting_marker(text: &str) -> Option<String> {
     })
 }
 
+/// Detect `[tower:title] <title>` and return the title plus the message with
+/// the marker line removed.
+fn strip_title_marker(text: &str) -> Option<(String, String)> {
+    for line in text.lines() {
+        let l = line.trim();
+        if let Some(t) = l.strip_prefix(TITLE_MARKER) {
+            let title = t.trim().to_string();
+            if title.is_empty() {
+                continue;
+            }
+            let cleaned = text
+                .lines()
+                .filter(|x| x.trim() != l)
+                .collect::<Vec<_>>()
+                .join("\n")
+                .trim()
+                .to_string();
+            return Some((title, cleaned));
+        }
+    }
+    None
+}
+
 #[allow(dead_code)]
 pub fn parse_line(
     line: &str,
@@ -146,6 +170,20 @@ pub fn parse_line(
                                     id: format!("perm-{now}"),
                                     action: question,
                                     risk: Risk::Low,
+                                    ts: now,
+                                });
+                            } else if let Some((title, cleaned)) = strip_title_marker(text) {
+                                if !cleaned.is_empty() {
+                                    events.push(Event::Agent {
+                                        session: String::new(),
+                                        text: cleaned,
+                                        subagent: parent_id.clone(),
+                                        ts: now,
+                                    });
+                                }
+                                events.push(Event::SessionRenamed {
+                                    session: String::new(),
+                                    name: title,
                                     ts: now,
                                 });
                             } else {
@@ -396,6 +434,25 @@ mod tests {
         };
         assert!(!action.contains("[tower:waiting]"));
         assert!(action.contains("Goal of clone"));
+    }
+
+    #[test]
+    fn title_marker_renames_session_and_strips_line() {
+        let line = r#"{"type":"assistant","message":{"id":"m12","parent_tool_use_id":null,"content":[{"type":"text","text":"[tower:title] Kafka-compatible broker\nLet's build a broker."}]}}"#;
+        let parsed = parse_line(line, 1000, &HashSet::new()).unwrap();
+        let ParsedLine::Events(events) = parsed else {
+            panic!("expected events")
+        };
+        assert_eq!(events.len(), 2);
+        let Event::Agent { text, .. } = &events[0] else {
+            panic!("expected agent")
+        };
+        assert!(!text.contains("[tower:title]"));
+        assert!(text.contains("Let's build a broker."));
+        let Event::SessionRenamed { name, .. } = &events[1] else {
+            panic!("expected SessionRenamed")
+        };
+        assert_eq!(name, "Kafka-compatible broker");
     }
 
     #[test]

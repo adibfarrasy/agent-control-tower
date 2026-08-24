@@ -97,6 +97,13 @@ pub enum Screen {
     Form,
     Switcher,
     Help,
+    Rename,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct RenameState {
+    pub session: SessionId,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,6 +116,7 @@ pub struct UiState {
     pub dive_pending_prompt: Option<String>,
     pub composer: ComposerState,
     pub form: FormState,
+    pub rename: RenameState,
     pub toast: Option<String>,
 }
 
@@ -122,6 +130,7 @@ pub fn new_ui_state() -> UiState {
         dive_pending_prompt: None,
         composer: ComposerState::default(),
         form: FormState::default(),
+        rename: RenameState::default(),
         toast: None,
     }
 }
@@ -159,6 +168,8 @@ pub enum Effect {
     ReviewLater(SessionId),
     OpenForm,
     Kill(SessionId),
+    Rename(SessionId),
+    RenameSubmit { session: SessionId, name: String },
     Spawn { prompt: String, dir: String },
     FollowUp { session: SessionId, prompt: String },
     DiveBranch(String),
@@ -285,8 +296,40 @@ pub fn handle_key(ui: &mut UiState, event: &KeyEvent, ctx: &Ctx) -> Effect {
         Screen::Form => handle_form(ui, &key),
         Screen::Switcher => handle_switcher(ui, &key, ctx),
         Screen::Help => handle_help(ui, &key),
+        Screen::Rename => handle_rename(ui, &key),
         Screen::Dive => handle_dive(ui, &key, ctx),
         Screen::Home => handle_home(ui, &key, ctx),
+    }
+}
+
+fn handle_rename(ui: &mut UiState, key: &Key) -> Effect {
+    match key {
+        Key::Enter => {
+            let name = ui.rename.text.trim().to_string();
+            if name.is_empty() {
+                return Effect::None;
+            }
+            let session = ui.rename.session.clone();
+            ui.screen = Screen::Home;
+            ui.home.focus = HomeFocus::List;
+            ui.rename = RenameState::default();
+            Effect::RenameSubmit { session, name }
+        }
+        Key::Esc => {
+            ui.screen = Screen::Home;
+            ui.home.focus = HomeFocus::List;
+            ui.rename = RenameState::default();
+            Effect::None
+        }
+        Key::Char(c) if *c != '\0' => {
+            ui.rename.text.push(*c);
+            Effect::None
+        }
+        Key::Backspace => {
+            ui.rename.text.pop();
+            Effect::None
+        }
+        _ => Effect::None,
     }
 }
 
@@ -411,6 +454,12 @@ fn handle_home_list(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 }
                 SectionKind::Archive => Effect::None,
             }
+        }
+        Key::Char('e') => {
+            let Some(row) = ctx.rows.get(ui.home.cursor) else {
+                return Effect::None;
+            };
+            Effect::Rename(row.session.clone())
         }
         Key::Char('1') => Effect::ToggleSection(SectionKind::Working),
         Key::Char('2') => Effect::ToggleSection(SectionKind::OneOff),
@@ -841,6 +890,32 @@ mod tests {
             &ctx(),
         );
         assert!(matches!(effect, Effect::OpenForm));
+    }
+
+    #[test]
+    fn e_renames_and_submits() {
+        let mut ui = new_ui_state();
+        ui.home.cursor = 1;
+        let effect = handle_key(
+            &mut ui,
+            &key(KeyCode::Char('e'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert!(matches!(effect, Effect::Rename(id) if id == "s1"));
+
+        ui.screen = Screen::Rename;
+        ui.rename.session = "s1".into();
+        ui.rename.text = "".into();
+        handle_key(
+            &mut ui,
+            &key(KeyCode::Char('x'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        let submit = handle_key(&mut ui, &key(KeyCode::Enter, KeyModifiers::NONE), &ctx());
+        assert!(
+            matches!(submit, Effect::RenameSubmit { session, name } if session == "s1" && name == "x")
+        );
+        assert_eq!(ui.screen, Screen::Home);
     }
 
     #[test]

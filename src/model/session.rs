@@ -109,6 +109,11 @@ pub fn project(events: &[StoredEvent], now: Timestamp) -> Snapshot {
                     },
                 );
             }
+            Event::SessionRenamed { session, name, .. } => {
+                if let Some(s) = sessions.get_mut(session) {
+                    s.name = name.clone();
+                }
+            }
             Event::Bookmark { session, .. } => {
                 if let Some(s) = sessions.get_mut(session) {
                     s.kind = SessionKind::Working;
@@ -254,6 +259,7 @@ impl EventExt for Event {
     fn session(&self) -> SessionId {
         match self {
             Event::SessionCreated { session, .. }
+            | Event::SessionRenamed { session, .. }
             | Event::User { session, .. }
             | Event::Agent { session, .. }
             | Event::Tool { session, .. }
@@ -272,6 +278,7 @@ impl EventExt for Event {
     fn ts(&self) -> Timestamp {
         match self {
             Event::SessionCreated { ts, .. }
+            | Event::SessionRenamed { ts, .. }
             | Event::User { ts, .. }
             | Event::Agent { ts, .. }
             | Event::Tool { ts, .. }

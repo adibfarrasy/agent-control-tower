@@ -294,6 +294,20 @@ pub fn render_form(frame: &mut Frame, area: Rect, ui: &UiState, pal: &Palette) {
     frame.render_widget(para, area);
 }
 
+pub fn render_rename(frame: &mut Frame, area: Rect, ui: &UiState, pal: &Palette) {
+    let lines = vec![
+        Line::raw(format!("name › {}{}", ui.rename.text, "█"))
+            .style(Style::default().fg(pal.accent)),
+        Line::raw("   Enter rename · Esc cancel").style(Style::default().fg(pal.dim)),
+    ];
+    let para = Paragraph::new(lines).block(
+        Block::bordered()
+            .title(" rename session ")
+            .border_style(Style::default().fg(pal.accent)),
+    );
+    frame.render_widget(para, area);
+}
+
 pub fn render_help(frame: &mut Frame, area: Rect, pal: &Palette) {
     let lines: Vec<Line> = [
         ("Agent Control Tower — help", Modifier::BOLD, pal.accent),
@@ -316,6 +330,11 @@ pub fn render_help(frame: &mut Frame, area: Rect, pal: &Palette) {
         ),
         (
             "  x kill selected session    / filter sessions",
+            Modifier::empty(),
+            pal.border,
+        ),
+        (
+            "  e rename session           n new session (pick dir)",
             Modifier::empty(),
             pal.border,
         ),

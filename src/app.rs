@@ -138,6 +138,7 @@ impl App {
                 let view = build_view(&snap, self.store.all(), now);
                 match self.ui.screen {
                     Screen::Form => crate::ui::home::render_form(frame, area, &self.ui, &palette()),
+                    Screen::Rename => crate::ui::home::render_rename(frame, area, &self.ui, &palette()),
                     Screen::Help => crate::ui::home::render_help(frame, area, &palette()),
                     Screen::Dive => {
                         let spans = match &self.ui.dive_session {
@@ -500,6 +501,22 @@ impl App {
                     })?;
                     self.ui.toast = Some("killed".into());
                 }
+            }
+            Effect::Rename(s) => {
+                let current = session_by_id(&self.snapshot(), &s)
+                    .map(|x| x.name.clone())
+                    .unwrap_or_default();
+                self.ui.screen = Screen::Rename;
+                self.ui.home.focus = HomeFocus::Form;
+                self.ui.rename.session = s;
+                self.ui.rename.text = current;
+            }
+            Effect::RenameSubmit { session, name } => {
+                self.store.append(Event::SessionRenamed {
+                    session,
+                    name,
+                    ts: now_ms(),
+                })?;
             }
             Effect::OpenForm => {
                 self.ui.screen = Screen::Form;

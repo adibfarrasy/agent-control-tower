@@ -87,6 +87,7 @@ pub fn pid_alive(pid: u32) -> bool {
 pub fn stamp_session(mut event: Event, session: &SessionId) -> Event {
     match &mut event {
         Event::SessionCreated { session: s, .. }
+        | Event::SessionRenamed { session: s, .. }
         | Event::User { session: s, .. }
         | Event::Agent { session: s, .. }
         | Event::Tool { session: s, .. }

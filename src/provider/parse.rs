@@ -79,12 +79,26 @@ fn risk_for_tool(tool_name: Option<&str>) -> Risk {
 }
 
 /// Extract a one-line summary of a tool's input so the stream shows what the
-/// agent actually did (e.g. the Bash command, the file being written).
+/// agent actually did (e.g. the Bash command, the file being written and a
+/// preview of its content).
 fn tool_detail(name: &str, input: Option<&Value>) -> Option<String> {
     let input = input?;
     let s = match name {
         "Bash" => input.get("command").and_then(|v| v.as_str()),
-        "Write" | "Edit" | "NotebookEdit" => input.get("file_path").and_then(|v| v.as_str()),
+        "Write" | "Edit" | "NotebookEdit" => {
+            let path = input
+                .get("file_path")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let content = input.get("content").and_then(|v| v.as_str()).unwrap_or("");
+            let snippet = content.lines().next().unwrap_or("").trim();
+            let snippet: String = snippet.chars().take(50).collect();
+            if snippet.is_empty() {
+                path.to_string()
+            } else {
+                format!("{path} — \"{snippet}\"…")
+            }
+        }
         "Read" | "Grep" | "Glob" | "LS" => input.get("path").and_then(|v| v.as_str()),
         _ => None,
     };
@@ -501,5 +515,20 @@ mod tests {
             detail.as_deref(),
             Some("cargo add rusqlite --features bundled")
         );
+    }
+
+    #[test]
+    fn write_tool_previews_content() {
+        let line = r#"{"type":"assistant","message":{"id":"m14","parent_tool_use_id":null,"content":[{"type":"tool_use","id":"toolu_w","name":"Write","input":{"file_path":"src/main.rs","content":"fn main() {\n    println!(\"hi\");\n}"}}]}}"#;
+        let parsed = parse_line(line, 1000, &HashSet::new()).unwrap();
+        let ParsedLine::Events(events) = parsed else {
+            panic!("expected events")
+        };
+        let Event::Tool { detail, .. } = &events[0] else {
+            panic!("expected tool")
+        };
+        let d = detail.as_deref().unwrap_or("");
+        assert!(d.starts_with("src/main.rs — \"fn main() {"));
+        assert!(!d.contains("println"));
     }
 }

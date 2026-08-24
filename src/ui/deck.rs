@@ -27,8 +27,8 @@ fn fill(s: &str, inner: usize) -> String {
     }
 }
 
-/// A single bordered review card, matching the reference deck: one card on the
-/// front with the rest stacked underneath as "+N more".
+/// A single thick-bordered review card, matching the reference deck: one card
+/// on the front with the rest stacked underneath as "+N more".
 pub fn deck_lines(
     card: &CardRow,
     width: usize,
@@ -36,19 +36,19 @@ pub fn deck_lines(
     pal: &Palette,
 ) -> Vec<Line<'static>> {
     let inner = width.saturating_sub(2).max(4);
-    let top = Line::raw(format!("┌{}┐", "─".repeat(inner))).style(Style::default().fg(pal.border));
-    let sep = Line::raw(format!("│{}│", "─".repeat(inner))).style(Style::default().fg(pal.border));
+    let top = Line::raw(format!("┏{}┓", "━".repeat(inner))).style(Style::default().fg(pal.border));
+    let sep = Line::raw(format!("┃{}┃", "━".repeat(inner))).style(Style::default().fg(pal.border));
     let name = Line::raw(format!(
-        "│{}│",
+        "┃{}┃",
         fill(
             &format!("{} {}", if selected { "▸" } else { " " }, card.name),
             inner
         )
     ))
     .style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD));
-    let action = Line::raw(format!("│{}│", fill(&card.action, inner))).style(Style::default());
+    let action = Line::raw(format!("┃{}┃", fill(&card.action, inner))).style(Style::default());
     let meta = Line::raw(format!(
-        "│{}│",
+        "┃{}┃",
         fill(
             &format!("risk: {:?} · {} · {}", card.risk, card.dir, card.elapsed),
             inner
@@ -56,7 +56,7 @@ pub fn deck_lines(
     ))
     .style(Style::default().fg(pal.dim));
     let bottom =
-        Line::raw(format!("└{}┘", "─".repeat(inner))).style(Style::default().fg(pal.border));
+        Line::raw(format!("┗{}┛", "━".repeat(inner))).style(Style::default().fg(pal.border));
     vec![top, name, sep, action, meta, bottom]
 }
 
@@ -85,13 +85,13 @@ fn edge_line(indent: usize, width: usize, more: Option<usize>, pal: &Palette) ->
         let left = dashes / 2;
         let right = dashes - left;
         Line::raw(format!(
-            "{pad}└{}{}{}┘",
-            "─".repeat(left),
+            "{pad}┗{}{}{}┛",
+            "━".repeat(left),
             label,
-            "─".repeat(right)
+            "━".repeat(right)
         ))
         .style(border)
     } else {
-        Line::raw(format!("{pad}└{}┘", "─".repeat(inner))).style(border)
+        Line::raw(format!("{pad}┗{}┛", "━".repeat(inner))).style(border)
     }
 }

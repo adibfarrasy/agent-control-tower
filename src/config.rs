@@ -32,10 +32,18 @@ struct ConfigFile {
 impl Config {
     pub fn load(path: Option<&Path>) -> Config {
         let defaults = Config::default();
+        // With no explicit --config, read the default config file if present.
+        let path: Option<PathBuf> = match path {
+            Some(p) => Some(p.to_path_buf()),
+            None => {
+                let p = crate::handoff::config_path();
+                p.exists().then_some(p)
+            }
+        };
         let Some(path) = path else {
             return defaults;
         };
-        let Ok(text) = std::fs::read_to_string(path) else {
+        let Ok(text) = std::fs::read_to_string(&path) else {
             return defaults;
         };
         let Ok(file) = serde_json::from_str::<ConfigFile>(&text) else {
@@ -86,7 +94,9 @@ mod tests {
         assert!(cfg.archive_both);
         assert_eq!(cfg.terminal, TerminalKind::Auto);
         assert_eq!(cfg.permission_mode, "acceptEdits");
-        assert!(cfg.allowed_tools.is_empty());
+        // allowed_tools/base_dir come from the default config file if present.
+        let _ = cfg.allowed_tools;
+        let _ = cfg.base_dir;
     }
 
     #[test]

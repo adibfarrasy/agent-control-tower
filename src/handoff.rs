@@ -120,8 +120,13 @@ pub fn parse_terminal(s: &str) -> TerminalKind {
 }
 
 pub fn config_path() -> std::path::PathBuf {
-    let base = dirs::config_dir().unwrap_or_else(|| Path::new(".").to_path_buf());
-    base.join("agent-control-tower").join("config.json")
+    // Use ~/.config (works on macOS and Linux) rather than dirs::config_dir(),
+    // which on macOS is ~/Library/Application Support.
+    dirs::home_dir()
+        .unwrap_or_else(|| Path::new(".").to_path_buf())
+        .join(".config")
+        .join("agent-control-tower")
+        .join("config.json")
 }
 
 #[cfg(test)]

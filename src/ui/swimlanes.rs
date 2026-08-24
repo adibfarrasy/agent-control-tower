@@ -200,15 +200,20 @@ pub fn render_dive(
     let total_rows = wrapped.len();
     let max_lines = stream_area.height.saturating_sub(2) as usize;
     let max_start = total_rows.saturating_sub(max_lines);
-    // Following (default) anchors to the latest rows; once the user scrolls
-    // up, the window is pinned to the cursor row so new messages append below
-    // instead of yanking the view.
+    let last = total_rows.saturating_sub(1);
+    // The cursor is an absolute row. While it's near the newest messages the
+    // window keeps the newest at the BOTTOM (chat layout); once the cursor
+    // scrolls past the viewport it becomes the top row.
     let cursor = if ui.dive.stream_follow {
+        last
+    } else {
+        ui.dive.stream_cursor.min(last)
+    };
+    let start_row = if cursor >= max_start {
         max_start
     } else {
-        ui.dive.stream_cursor.min(max_start)
+        cursor
     };
-    let start_row = cursor;
     // Visual selection range (absolute rows), for highlighting.
     let selection = ui.dive.visual.map(|anchor| {
         let lo = anchor.min(cursor);

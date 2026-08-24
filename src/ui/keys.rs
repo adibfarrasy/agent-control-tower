@@ -566,21 +566,21 @@ fn handle_switcher(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
 }
 
 pub fn scroll_stream(ui: &mut UiState, key: &Key, ctx: &Ctx) {
-    let max_start = ctx.stream_total.saturating_sub(ctx.stream_viewport);
+    let last = ctx.stream_total.saturating_sub(1);
     let cur = if ui.dive.stream_follow {
-        max_start
+        last
     } else {
-        ui.dive.stream_cursor.min(max_start)
+        ui.dive.stream_cursor.min(last)
     };
     let new = match key {
         Key::Up | Key::Char('k') => cur.saturating_sub(1),
-        Key::Down | Key::Char('j') => (cur + 1).min(max_start),
+        Key::Down | Key::Char('j') => (cur + 1).min(last),
         Key::PageUp => cur.saturating_sub(10),
-        Key::PageDown => (cur + 10).min(max_start),
+        Key::PageDown => (cur + 10).min(last),
         _ => cur,
     };
     ui.dive.stream_cursor = new;
-    ui.dive.stream_follow = new >= max_start;
+    ui.dive.stream_follow = new >= last;
 }
 
 fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
@@ -671,23 +671,23 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 Effect::None
             }
             Key::Char('v') => {
-                // Anchor at the end of the chat (newest messages), then k/j
-                // extend the selection backward/forward.
-                let max_start = ctx.stream_total.saturating_sub(ctx.stream_viewport);
+                // Anchor at the newest message (end of chat); k/j extend the
+                // selection backward/forward from there.
+                let last = ctx.stream_total.saturating_sub(1);
                 ui.dive.stream_follow = true;
-                ui.dive.stream_cursor = max_start;
-                ui.dive.visual = Some(max_start);
+                ui.dive.stream_cursor = last;
+                ui.dive.visual = Some(last);
                 Effect::None
             }
             Key::Char('y') => {
                 let Some(anchor) = ui.dive.visual else {
                     return Effect::None;
                 };
-                let max_start = ctx.stream_total.saturating_sub(ctx.stream_viewport);
+                let last = ctx.stream_total.saturating_sub(1);
                 let cur = if ui.dive.stream_follow {
-                    max_start
+                    last
                 } else {
-                    ui.dive.stream_cursor.min(max_start)
+                    ui.dive.stream_cursor.min(last)
                 };
                 let Some(sid) = session else {
                     return Effect::None;
@@ -1093,7 +1093,7 @@ mod tests {
             &ctx(),
         );
         assert!(!ui.dive.stream_follow);
-        assert_eq!(ui.dive.stream_cursor, 79); // max_scroll(80) - 1
+        assert_eq!(ui.dive.stream_cursor, 98); // last row (99) - 1
         // j scrolls down (newer): back to following the latest.
         handle_key(
             &mut ui,
@@ -1120,7 +1120,7 @@ mod tests {
             &key(KeyCode::Char('v'), KeyModifiers::NONE),
             &ctx(),
         );
-        assert_eq!(ui.dive.visual, Some(80));
+        assert_eq!(ui.dive.visual, Some(99));
         // Move up 3 lines.
         handle_key(
             &mut ui,
@@ -1137,15 +1137,15 @@ mod tests {
             &key(KeyCode::Char('k'), KeyModifiers::NONE),
             &ctx(),
         );
-        assert_eq!(ui.dive.stream_cursor, 77);
-        // yank copies rows 77..80.
+        assert_eq!(ui.dive.stream_cursor, 96);
+        // yank copies rows 96..99.
         let effect = handle_key(
             &mut ui,
             &key(KeyCode::Char('y'), KeyModifiers::NONE),
             &ctx(),
         );
         assert!(
-            matches!(effect, Effect::CopyRange { start, end, .. } if start.min(end) == 77 && start.max(end) == 80)
+            matches!(effect, Effect::CopyRange { start, end, .. } if start.min(end) == 96 && start.max(end) == 99)
         );
         assert_eq!(ui.dive.visual, None);
     }

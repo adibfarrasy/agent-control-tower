@@ -196,7 +196,9 @@ impl App {
                             }
                             None => (now, now, now),
                         };
-                        let lane_w = area.width.saturating_sub(4) as usize;
+                        // Reserve the lane label column (up to 24) + gap + block borders so the
+                        // bars never overflow the right edge.
+                        let lane_w = area.width.saturating_sub(28).max(10) as usize;
                         let (lane_rows, lane_start, lane_end) =
                             lanes(&spans, main_start, main_end, lane_now, lane_w);
                         let stream = match &self.ui.dive_session {

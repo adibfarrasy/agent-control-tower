@@ -149,7 +149,40 @@ impl App {
                             Some(sid) => stream_lines(self.store.all(), sid),
                             None => Vec::new(),
                         };
-                        render_dive(frame, area, &self.ui, &lane_rows, &stream, &palette());
+                        let (working, turn_secs) = match &self.ui.dive_session {
+                            Some(sid) => {
+                                let alive = self
+                                    .pids
+                                    .get(sid)
+                                    .map(|p| crate::provider::pid_alive(*p))
+                                    .unwrap_or(false);
+                                let turn_start = self
+                                    .store
+                                    .all()
+                                    .iter()
+                                    .rev()
+                                    .find(|st| {
+                                        matches!(&st.event, Event::User { session, .. } if session == sid)
+                                    })
+                                    .and_then(|st| match &st.event {
+                                        Event::User { ts, .. } => Some(*ts),
+                                        _ => None,
+                                    })
+                                    .unwrap_or(now);
+                                (alive, now.saturating_sub(turn_start) / 1000)
+                            }
+                            None => (false, 0),
+                        };
+                        render_dive(
+                            frame,
+                            area,
+                            &self.ui,
+                            &lane_rows,
+                            &stream,
+                            working,
+                            turn_secs,
+                            &palette(),
+                        );
                     }
                     _ => {
                         render_home(frame, area, &view, &self.ui, &palette());
@@ -300,6 +333,7 @@ impl App {
                 if self.spawn_dive_file.as_ref() == Some(&file) {
                     self.ui.dive_session = Some(session.clone());
                     self.ui.dive_pending = None;
+                    self.ui.dive_pending_prompt = None;
                     self.spawn_dive_file = None;
                 }
             }
@@ -504,6 +538,7 @@ impl App {
                     if prompt.is_empty() {
                         self.ui.dive_session = None;
                         self.ui.dive_pending = Some(dir);
+                        self.ui.dive_pending_prompt = None;
                     } else {
                         let handle = self.provider.spawn_session(&prompt, &dir);
                         if let Ok(handle) = handle {
@@ -511,7 +546,7 @@ impl App {
                                 handle.file.clone(),
                                 PendingSession {
                                     pid: handle.pid,
-                                    prompt: Some(prompt),
+                                    prompt: Some(prompt.clone()),
                                 },
                             );
                             self.spawn_dive_file = Some(handle.file.clone());
@@ -526,6 +561,9 @@ impl App {
                         }
                         self.ui.dive_session = None;
                         self.ui.dive_pending = Some(dir);
+                        // Show the prompt immediately; it is persisted once the
+                        // session id resolves (Attached → first_prompt).
+                        self.ui.dive_pending_prompt = Some(prompt);
                     }
                 }
                 self.ui.composer = Default::default();

@@ -72,19 +72,23 @@ fn lane_style(running: bool, state: SubagentState, pal: &Palette) -> Style {
     }
 }
 
+const SPINNER: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
+
 pub fn render_dive(
     frame: &mut Frame,
     area: Rect,
     ui: &UiState,
     lanes_rows: &[LaneRow],
     stream: &[StreamLine],
+    working: bool,
+    turn_secs: u64,
     pal: &Palette,
 ) {
-    let pending_lines = if ui.dive_pending.is_some() { 2 } else { 0 };
+    let pending_lines = if ui.dive_pending.is_some() { 3 } else { 0 };
     let [lanes_area, stream_area, composer_area] = Layout::vertical([
         Constraint::Length(2 + 1 + lanes_rows.len() as u16 + pending_lines),
         Constraint::Fill(1),
-        Constraint::Length(3),
+        Constraint::Length(4),
     ])
     .areas(area);
     let mut lane_lines: Vec<Line> =
@@ -94,10 +98,16 @@ pub fn render_dive(
             Line::raw(format!("▸ new session in {dir}"))
                 .style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
         );
-        lane_lines.push(
-            Line::raw("  type your first prompt below to start claude")
-                .style(Style::default().fg(pal.dim)),
-        );
+        if let Some(prompt) = &ui.dive_pending_prompt {
+            lane_lines
+                .push(Line::raw(format!("you: {prompt}")).style(Style::default().fg(pal.accent)));
+            lane_lines.push(Line::raw("  starting claude…").style(Style::default().fg(pal.dim)));
+        } else {
+            lane_lines.push(
+                Line::raw("  type your first prompt below to start claude")
+                    .style(Style::default().fg(pal.dim)),
+            );
+        }
     }
     for (i, lane) in lanes_rows.iter().enumerate() {
         let indent = "  ".repeat(lane.depth);
@@ -152,10 +162,25 @@ pub fn render_dive(
     } else {
         format!("› {} (press i to type)", ui.composer.text)
     };
+    let status_text = if ui.dive_pending.is_some() {
+        "starting claude…".to_string()
+    } else if working {
+        let frame = SPINNER[(turn_secs as usize) % SPINNER.len()];
+        format!("{frame} claude · working · {turn_secs}s")
+    } else {
+        "idle".to_string()
+    };
+    let status_style = if working {
+        Style::default().fg(pal.running)
+    } else {
+        Style::default().fg(pal.dim)
+    };
     frame.render_widget(
-        Paragraph::new(Line::raw(composer_text))
-            .wrap(Wrap { trim: false })
-            .style(Style::default().fg(pal.accent)),
+        Paragraph::new(vec![
+            Line::raw(status_text).style(status_style),
+            Line::raw(composer_text).style(Style::default().fg(pal.accent)),
+        ])
+        .wrap(Wrap { trim: false }),
         composer_area,
     );
 }
@@ -215,6 +240,8 @@ mod tests {
                     &ui,
                     &[],
                     &[],
+                    true,
+                    3,
                     &super::super::theme::palette(),
                 );
             })

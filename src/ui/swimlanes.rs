@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::model::event::{SubagentState, Timestamp};
 use crate::model::session::SubagentSpan;
@@ -137,6 +137,7 @@ pub fn render_dive(
         .collect();
     frame.render_widget(
         Paragraph::new(stream_lines)
+            .wrap(Wrap { trim: false })
             .block(
                 Block::bordered()
                     .title("stream")
@@ -152,7 +153,9 @@ pub fn render_dive(
         format!("› {} (press i to type)", ui.composer.text)
     };
     frame.render_widget(
-        Paragraph::new(Line::raw(composer_text)).style(Style::default().fg(pal.accent)),
+        Paragraph::new(Line::raw(composer_text))
+            .wrap(Wrap { trim: false })
+            .style(Style::default().fg(pal.accent)),
         composer_area,
     );
 }

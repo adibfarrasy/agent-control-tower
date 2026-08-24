@@ -4,7 +4,7 @@ use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
-use ratatui::widgets::{Block, Paragraph};
+use ratatui::widgets::{Block, Paragraph, Wrap};
 
 use crate::model::event::{Event, Risk, SessionId, StoredEvent, Timestamp};
 use crate::model::session::{EventExt, SessionStatus, Snapshot, elapsed_label};
@@ -252,6 +252,7 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
     ));
 
     let p = Paragraph::new(lines)
+        .wrap(Wrap { trim: false })
         .block(Block::bordered().border_style(Style::default().fg(pal.border)));
     frame.render_widget(p, body);
 

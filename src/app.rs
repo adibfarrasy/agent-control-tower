@@ -166,25 +166,37 @@ impl App {
                             Some(sid) => snap.subagents.get(sid).cloned().unwrap_or_default(),
                             None => Vec::new(),
                         };
-                        let (main_start, main_end) = match &self.ui.dive_session {
+                        let (main_start, main_end, lane_now) = match &self.ui.dive_session {
                             Some(sid) => {
                                 let s = snap.sessions.iter().find(|x| &x.id == sid);
                                 match s {
-                                    Some(s) => (
-                                        s.created_at,
-                                        if s.status == crate::model::session::SessionStatus::Ended
+                                    Some(s) => {
+                                        let alive = self
+                                            .pids
+                                            .get(sid)
+                                            .map(|p| crate::provider::pid_alive(*p))
+                                            .unwrap_or(false);
+                                        // Freeze the waterfall at the last
+                                        // activity while idle; only advance the
+                                        // clock while the agent is actually
+                                        // running, so bars don't shrink as you
+                                        // wait.
+                                        let effective = if s.status
+                                            == crate::model::session::SessionStatus::Ended
+                                            || !alive
                                         {
                                             s.last_activity
                                         } else {
                                             now
-                                        },
-                                    ),
-                                    None => (now, now),
+                                        };
+                                        (s.created_at, effective, effective)
+                                    }
+                                    None => (now, now, now),
                                 }
                             }
-                            None => (now, now),
+                            None => (now, now, now),
                         };
-                        let lane_rows = lanes(&spans, main_start, main_end, now, 60);
+                        let (lane_rows, lane_start, lane_end) = lanes(&spans, main_start, main_end, lane_now, 60);
                         let stream = match &self.ui.dive_session {
                             Some(sid) => stream_lines(self.store.all(), sid),
                             None => Vec::new(),
@@ -218,6 +230,8 @@ impl App {
                             area,
                             &self.ui,
                             &lane_rows,
+                            lane_start,
+                            lane_end,
                             &stream,
                             working,
                             turn_secs,

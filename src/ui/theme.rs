@@ -18,6 +18,7 @@ pub struct Palette {
     pub edge_bg2: Color,
     pub edge_border1: Color,
     pub edge_border2: Color,
+    pub timeline_axis: Color,
 }
 
 pub fn palette() -> Palette {
@@ -38,5 +39,6 @@ pub fn palette() -> Palette {
         edge_bg2: Color::Rgb(0x12, 0x20, 0x1a),
         edge_border1: Color::Rgb(0x9f, 0xb8, 0xb0),
         edge_border2: Color::Rgb(0x7d, 0x9b, 0x92),
+        timeline_axis: Color::Rgb(0x82, 0x94, 0x8d),
     }
 }

@@ -27,16 +27,17 @@ pub struct LaneRow {
 
 /// Swimlanes: the main agent lane always present, plus one lane per spawned
 /// subagent. `session_start`/`session_end` bound the main lane; `now` extends
-/// running lanes.
+/// running lanes. Returns the lanes plus the shared timeline range (start,
+/// end) so a time axis can be drawn above them.
 pub fn lanes(
     spans: &[SubagentSpan],
     session_start: Timestamp,
     session_end: Timestamp,
     now: Timestamp,
     width: usize,
-) -> Vec<LaneRow> {
+) -> (Vec<LaneRow>, Timestamp, Timestamp) {
     if width == 0 {
-        return Vec::new();
+        return (Vec::new(), session_start, session_end);
     }
     let min_start = spans
         .iter()
@@ -86,7 +87,73 @@ pub fn lanes(
             main: false,
         });
     }
-    out
+    (out, min_start, max_end)
+}
+
+/// A Chrome-style time axis row: tick labels placed at their actual timeline
+/// columns, e.g. `0s    30s   1m    1m30s`.
+pub fn time_axis(
+    range_start: Timestamp,
+    range_end: Timestamp,
+    width: usize,
+    pal: &Palette,
+) -> Line<'static> {
+    let dur = range_end.saturating_sub(range_start).max(1);
+    let secs = dur / 1000;
+    let step_secs = nice_step(secs.max(1));
+    let mut s = String::new();
+    let mut t = 0u64;
+    loop {
+        let tick = range_start + t * 1000;
+        if tick > range_end {
+            break;
+        }
+        let col = (t * 1000 * width as u64 / dur) as usize;
+        if col >= s.chars().count() {
+            s.push_str(&" ".repeat(col - s.chars().count()));
+            s.push_str(&axis_label(t));
+        }
+        t += step_secs;
+    }
+    while s.chars().count() < width {
+        s.push('\u{00a0}');
+    }
+    Line::raw(s).style(Style::default().fg(pal.timeline_axis))
+}
+
+fn axis_label(secs: u64) -> String {
+    if secs < 60 {
+        format!("{secs}s")
+    } else if secs < 3600 {
+        let m = secs / 60;
+        let r = secs % 60;
+        if r == 0 {
+            format!("{m}m")
+        } else {
+            format!("{m}m{r}s")
+        }
+    } else {
+        let h = secs / 3600;
+        let m = (secs % 3600) / 60;
+        if m == 0 {
+            format!("{h}h")
+        } else {
+            format!("{h}h{m}m")
+        }
+    }
+}
+
+fn nice_step(secs: u64) -> u64 {
+    const STEPS: [u64; 18] = [
+        1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14_400, 28_800, 86_400,
+        172_800,
+    ];
+    for s in STEPS {
+        if secs / s <= 10 {
+            return s;
+        }
+    }
+    STEPS[STEPS.len() - 1]
 }
 
 fn bar(
@@ -125,6 +192,8 @@ pub fn render_dive(
     area: Rect,
     ui: &UiState,
     lanes_rows: &[LaneRow],
+    lane_start: Timestamp,
+    lane_end: Timestamp,
     stream: &[StreamLine],
     working: bool,
     turn_secs: u64,
@@ -132,13 +201,14 @@ pub fn render_dive(
 ) {
     let pending_lines = if ui.dive_pending.is_some() { 3 } else { 0 };
     let [lanes_area, stream_area, composer_area] = Layout::vertical([
-        Constraint::Length(2 + 1 + lanes_rows.len() as u16 + pending_lines),
+        Constraint::Length(2 + 2 + lanes_rows.len() as u16 + pending_lines),
         Constraint::Fill(1),
         Constraint::Length(4),
     ])
     .areas(area);
     let mut lane_lines: Vec<Line> =
         vec![Line::raw("swimlanes — Ctrl+G toggle focus").style(Style::default().fg(pal.dim))];
+    lane_lines.push(time_axis(lane_start, lane_end, 60, pal));
     if let Some(dir) = &ui.dive_pending {
         lane_lines.push(
             Line::raw(format!("▸ new session in {dir}"))
@@ -304,8 +374,20 @@ mod tests {
     }
 
     #[test]
+    fn time_axis_places_tick_labels() {
+        let pal = super::super::theme::palette();
+        // 60s timeline → ticks at 0s, 30s, 60s.
+        let line = time_axis(0, 60_000, 60, &pal);
+        let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(text.contains("0s"), "got {text}");
+        assert!(text.contains("30s"), "got {text}");
+        assert!(text.contains("1m"), "got {text}");
+        assert_eq!(text.chars().count(), 60);
+    }
+
+    #[test]
     fn main_lane_always_present() {
-        let lanes = lanes(&[], 0, 100, 100, 20);
+        let lanes = lanes(&[], 0, 100, 100, 20).0;
         assert_eq!(lanes.len(), 1);
         assert!(lanes[0].main);
         assert_eq!(lanes[0].agent_type, "main agent");
@@ -314,7 +396,7 @@ mod tests {
     #[test]
     fn running_lane_has_no_end() {
         let spans = vec![span("t1", 0, None, true)];
-        let lanes = lanes(&spans, 0, 100, 100, 20);
+        let lanes = lanes(&spans, 0, 100, 100, 20).0;
         assert_eq!(lanes.len(), 2);
         assert!(lanes[1].running);
         assert!(lanes[1].summary.is_none());
@@ -324,7 +406,7 @@ mod tests {
     #[test]
     fn merged_lane_has_summary() {
         let spans = vec![span("t1", 0, Some(50), false)];
-        let lanes = lanes(&spans, 0, 100, 100, 20);
+        let lanes = lanes(&spans, 0, 100, 100, 20).0;
         assert!(!lanes[1].running);
         assert_eq!(lanes[1].summary.as_deref(), Some("ok"));
     }
@@ -344,6 +426,8 @@ mod tests {
                     frame.area(),
                     &ui,
                     &[],
+                    0,
+                    100,
                     &[],
                     true,
                     3,
@@ -400,6 +484,8 @@ mod tests {
                     frame.area(),
                     &ui,
                     &[],
+                    0,
+                    100,
                     &stream,
                     false,
                     0,

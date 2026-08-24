@@ -80,9 +80,9 @@ pub fn render_dive(
     stream: &[StreamLine],
     pal: &Palette,
 ) {
-    let pending_rows = if ui.dive_pending.is_some() { 2 } else { 0 };
+    let pending_lines = if ui.dive_pending.is_some() { 2 } else { 0 };
     let [lanes_area, stream_area, composer_area] = Layout::vertical([
-        Constraint::Length(2 + lanes_rows.len() as u16 + pending_rows),
+        Constraint::Length(2 + 1 + lanes_rows.len() as u16 + pending_lines),
         Constraint::Fill(1),
         Constraint::Length(3),
     ])

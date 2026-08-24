@@ -74,13 +74,29 @@ pub enum Ingest {
 
 #[allow(dead_code)]
 pub fn pid_alive(pid: u32) -> bool {
-    Command::new("kill")
+    // kill -0 succeeds even for zombie (unreaped) processes, so also check the
+    // process state. The tower never wait()s on its detached children, so
+    // finished runs become zombies and must not count as "working".
+    let alive = Command::new("kill")
         .args(["-0", &pid.to_string()])
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()
         .map(|s| s.success())
-        .unwrap_or(false)
+        .unwrap_or(false);
+    if !alive {
+        return false;
+    }
+    match Command::new("ps")
+        .args(["-p", &pid.to_string(), "-o", "stat="])
+        .output()
+    {
+        Ok(out) => {
+            let s = String::from_utf8_lossy(&out.stdout);
+            !s.trim_start().starts_with('Z')
+        }
+        Err(_) => true,
+    }
 }
 
 #[allow(dead_code)]

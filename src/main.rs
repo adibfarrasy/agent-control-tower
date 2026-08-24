@@ -60,6 +60,13 @@ fn main() -> io::Result<()> {
         ))
     };
 
+    // Demo mode never touches the real store; it lives in its own subdir so a
+    // real run only ever sees real sessions.
+    let mut app_config = config.clone();
+    if demo.is_some() {
+        app_config.base_dir = config.base_dir.join("demo");
+    }
+
     let mut terminal = init();
     execute!(
         std::io::stdout(),
@@ -70,7 +77,7 @@ fn main() -> io::Result<()> {
         )
     )?;
 
-    let mut app = App::new(config, provider, demo)?;
+    let mut app = App::new(app_config, provider, demo)?;
     let result = app.run(&mut terminal);
 
     let _ = execute!(std::io::stdout(), PopKeyboardEnhancementFlags);

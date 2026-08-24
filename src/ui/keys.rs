@@ -608,20 +608,25 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 Effect::None
             }
             k => {
-                // With nothing typed, scrolling keys scroll the stream instead
-                // of inserting (j/k/arrows/PgUp/PgDn).
-                if ui.composer.text.is_empty()
-                    && matches!(
-                        k,
+                // With nothing typed, navigation keys scroll the stream and `c`
+                // copies the transcript, instead of inserting.
+                if ui.composer.text.is_empty() {
+                    match k {
                         Key::Char('j')
-                            | Key::Char('k')
-                            | Key::Up
-                            | Key::Down
-                            | Key::PageUp
-                            | Key::PageDown
-                    )
-                {
-                    scroll_stream(ui, k, ctx);
+                        | Key::Char('k')
+                        | Key::Up
+                        | Key::Down
+                        | Key::PageUp
+                        | Key::PageDown => {
+                            scroll_stream(ui, k, ctx);
+                        }
+                        Key::Char('c') => {
+                            if let Some(sid) = &session {
+                                return Effect::CopyTranscript(sid.clone());
+                            }
+                        }
+                        _ => edit(&mut ui.composer, k),
+                    }
                 } else {
                     edit(&mut ui.composer, k);
                 }

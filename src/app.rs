@@ -642,6 +642,7 @@ impl App {
                 self.ui.form.error = None;
             }
             Effect::Spawn { prompt, dir } => {
+                let prompt_was_empty = prompt.is_empty();
                 if self.is_mock() {
                     self.mock_seq += 1;
                     let id = format!("demo-{}", self.mock_seq);
@@ -700,8 +701,14 @@ impl App {
                 self.ui.composer = Default::default();
                 self.ui.form = Default::default();
                 self.ui.screen = Screen::Dive;
+                // Empty prompt → still awaiting the first prompt (composer
+                // focused). A real prompt → watch the agent work (stream focus).
                 self.ui.dive = DiveState {
-                    focus: DiveFocus::Composer,
+                    focus: if prompt_was_empty {
+                        DiveFocus::Composer
+                    } else {
+                        DiveFocus::Stream
+                    },
                     ..Default::default()
                 };
             }

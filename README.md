@@ -31,7 +31,7 @@ cargo run
 `{"claude_binary":"claude","base_dir":"~/.agent-control-tower","archive_both":true,"terminal":"auto","permission_mode":"acceptEdits","allowed_tools":[]}`
 
 - `permission_mode`: how headless runs pre-authorize (`acceptEdits` = file edits, `bypassPermissions` = everything, `plan`).
-- `allowed_tools`: claude tool-allow patterns, e.g. `["Bash(cargo:*:*)", "Bash(git status:*:*)"]` to let the agent run cargo/git without approval.
+- `allowed_tools`: claude tool-allow patterns (canonical `Tool(cmd:*)` form), e.g. `["Bash(cargo:*)", "Bash(git:*)"]` to let the agent run any cargo/git command without approval.
 - `mouse_capture`: when `true` (default) the app captures the mouse for wheel scrolling — hold `Shift` while dragging to select text natively. Set `false` to always use native selection (wheel scroll then does nothing).
 
 ## How it works

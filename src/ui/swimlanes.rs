@@ -22,44 +22,89 @@ pub struct LaneRow {
     pub bar: String,
     pub running: bool,
     pub summary: Option<String>,
+    pub main: bool,
 }
 
-pub fn lanes(spans: &[SubagentSpan], now: Timestamp, width: usize) -> Vec<LaneRow> {
-    if spans.is_empty() || width == 0 {
+/// Swimlanes: the main agent lane always present, plus one lane per spawned
+/// subagent. `session_start`/`session_end` bound the main lane; `now` extends
+/// running lanes.
+pub fn lanes(
+    spans: &[SubagentSpan],
+    session_start: Timestamp,
+    session_end: Timestamp,
+    now: Timestamp,
+    width: usize,
+) -> Vec<LaneRow> {
+    if width == 0 {
         return Vec::new();
     }
-    let min_start = spans.iter().map(|s| s.start_ts).min().unwrap_or(now);
+    let min_start = spans
+        .iter()
+        .map(|s| s.start_ts)
+        .min()
+        .unwrap_or(session_start)
+        .min(session_start);
     let max_end = spans
         .iter()
         .map(|s| s.end_ts.unwrap_or(now))
         .max()
         .unwrap_or(now)
-        .max(now);
-    let range = (max_end.saturating_sub(min_start)).max(1);
+        .max(now)
+        .max(session_end);
     let mut out = Vec::new();
+    let main_running = session_end >= now;
+    out.push(LaneRow {
+        id: "main".into(),
+        agent_type: "main agent".into(),
+        state: if main_running {
+            SubagentState::Running
+        } else {
+            SubagentState::Merged
+        },
+        depth: 0,
+        bar: bar(min_start, session_start, session_end, max_end, width),
+        running: main_running,
+        summary: None,
+        main: true,
+    });
     for span in spans {
-        let start = ((span.start_ts.saturating_sub(min_start)) * width as u64 / range) as usize;
-        let end = ((span.end_ts.unwrap_or(now).saturating_sub(min_start)) * width as u64 / range)
-            as usize;
-        let end = end.min(width.saturating_sub(1)).max(start);
-        let mut chars: Vec<char> = vec!['·'; width];
-        for slot in chars.iter_mut().take(end + 1).skip(start) {
-            *slot = '■';
-        }
-        let bar: String = chars.into_iter().collect();
         let running = span.end_ts.is_none();
-        let depth = span.parent.is_some() as usize;
         out.push(LaneRow {
             id: span.id.clone(),
             agent_type: span.agent_type.clone(),
             state: span.state,
-            depth,
-            bar,
+            depth: span.parent.is_some() as usize,
+            bar: bar(
+                min_start,
+                span.start_ts,
+                span.end_ts.unwrap_or(now),
+                max_end,
+                width,
+            ),
             running,
             summary: span.summary.clone(),
+            main: false,
         });
     }
     out
+}
+
+fn bar(
+    min_start: Timestamp,
+    start: Timestamp,
+    end: Timestamp,
+    max_end: Timestamp,
+    width: usize,
+) -> String {
+    let range = (max_end.saturating_sub(min_start)).max(1);
+    let start_col = ((start.saturating_sub(min_start)) * width as u64 / range) as usize;
+    let end_col = ((end.saturating_sub(min_start)) * width as u64 / range) as usize;
+    let end_col = end_col.min(width.saturating_sub(1)).max(start_col);
+    let mut chars: Vec<char> = vec!['·'; width];
+    for slot in chars.iter_mut().take(end_col + 1).skip(start_col) {
+        *slot = '■';
+    }
+    chars.into_iter().collect()
 }
 
 fn lane_style(running: bool, state: SubagentState, pal: &Palette) -> Style {
@@ -229,21 +274,29 @@ mod tests {
     }
 
     #[test]
+    fn main_lane_always_present() {
+        let lanes = lanes(&[], 0, 100, 100, 20);
+        assert_eq!(lanes.len(), 1);
+        assert!(lanes[0].main);
+        assert_eq!(lanes[0].agent_type, "main agent");
+    }
+
+    #[test]
     fn running_lane_has_no_end() {
         let spans = vec![span("t1", 0, None, true)];
-        let lanes = lanes(&spans, 100, 20);
-        assert_eq!(lanes.len(), 1);
-        assert!(lanes[0].running);
-        assert!(lanes[0].summary.is_none());
-        assert!(lanes[0].bar.contains('■'));
+        let lanes = lanes(&spans, 0, 100, 100, 20);
+        assert_eq!(lanes.len(), 2);
+        assert!(lanes[1].running);
+        assert!(lanes[1].summary.is_none());
+        assert!(lanes[1].bar.contains('■'));
     }
 
     #[test]
     fn merged_lane_has_summary() {
         let spans = vec![span("t1", 0, Some(50), false)];
-        let lanes = lanes(&spans, 100, 20);
-        assert!(!lanes[0].running);
-        assert_eq!(lanes[0].summary.as_deref(), Some("ok"));
+        let lanes = lanes(&spans, 0, 100, 100, 20);
+        assert!(!lanes[1].running);
+        assert_eq!(lanes[1].summary.as_deref(), Some("ok"));
     }
 
     #[test]

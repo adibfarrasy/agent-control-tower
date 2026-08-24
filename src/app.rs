@@ -146,7 +146,25 @@ impl App {
                             Some(sid) => snap.subagents.get(sid).cloned().unwrap_or_default(),
                             None => Vec::new(),
                         };
-                        let lane_rows = lanes(&spans, now, 60);
+                        let (main_start, main_end) = match &self.ui.dive_session {
+                            Some(sid) => {
+                                let s = snap.sessions.iter().find(|x| &x.id == sid);
+                                match s {
+                                    Some(s) => (
+                                        s.created_at,
+                                        if s.status == crate::model::session::SessionStatus::Ended
+                                        {
+                                            s.last_activity
+                                        } else {
+                                            now
+                                        },
+                                    ),
+                                    None => (now, now),
+                                }
+                            }
+                            None => (now, now),
+                        };
+                        let lane_rows = lanes(&spans, main_start, main_end, now, 60);
                         let stream = match &self.ui.dive_session {
                             Some(sid) => stream_lines(self.store.all(), sid),
                             None => Vec::new(),

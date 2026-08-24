@@ -991,6 +991,33 @@ mod tests {
     }
 
     #[test]
+    fn stream_jk_scrolls() {
+        let mut ui = new_ui_state();
+        ui.screen = Screen::Dive;
+        ui.dive.focus = DiveFocus::Stream;
+        ui.dive_session = Some("s1".into());
+        assert_eq!(ui.dive.stream_scroll, 0);
+        // k scrolls up (older), j scrolls down (newer).
+        handle_key(
+            &mut ui,
+            &key(KeyCode::Char('k'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert_eq!(ui.dive.stream_scroll, 1);
+        handle_key(
+            &mut ui,
+            &key(KeyCode::Char('j'), KeyModifiers::NONE),
+            &ctx(),
+        );
+        assert_eq!(ui.dive.stream_scroll, 0);
+        // Arrow keys too.
+        handle_key(&mut ui, &key(KeyCode::Up, KeyModifiers::NONE), &ctx());
+        assert_eq!(ui.dive.stream_scroll, 1);
+        handle_key(&mut ui, &key(KeyCode::Down, KeyModifiers::NONE), &ctx());
+        assert_eq!(ui.dive.stream_scroll, 0);
+    }
+
+    #[test]
     fn tab_completes_selected_dir() {
         let mut ui = new_ui_state();
         ui.screen = Screen::Form;

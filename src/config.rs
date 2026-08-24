@@ -14,6 +14,7 @@ pub struct Config {
     pub terminal: TerminalKind,
     pub permission_mode: String,
     pub allowed_tools: Vec<String>,
+    pub mouse_capture: bool,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -25,6 +26,7 @@ struct ConfigFile {
     terminal: Option<String>,
     permission_mode: Option<String>,
     allowed_tools: Option<Vec<String>>,
+    mouse_capture: Option<bool>,
 }
 
 impl Config {
@@ -52,6 +54,7 @@ impl Config {
                 .unwrap_or(defaults.terminal),
             permission_mode: file.permission_mode.unwrap_or(defaults.permission_mode),
             allowed_tools: file.allowed_tools.unwrap_or_default(),
+            mouse_capture: file.mouse_capture.unwrap_or(true),
         }
     }
 }
@@ -67,6 +70,7 @@ impl Default for Config {
             terminal: TerminalKind::Auto,
             permission_mode: "acceptEdits".to_string(),
             allowed_tools: Vec::new(),
+            mouse_capture: true,
         }
     }
 }

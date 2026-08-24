@@ -222,7 +222,8 @@ pub fn render_dive(
     }
     let name_w = max_name.clamp(12, 22);
     let label_w = name_w + 2; // arrow + space
-    lane_lines.push(time_axis(lane_start, lane_end, 60, label_w, pal));
+    let gap = 2;
+    lane_lines.push(time_axis(lane_start, lane_end, 60, label_w + gap, pal));
     if let Some(dir) = &ui.dive_pending {
         lane_lines.push(
             Line::raw(format!("▸ new session in {dir}"))
@@ -247,7 +248,7 @@ pub fn render_dive(
         while label.chars().count() < label_w {
             label.push(' ');
         }
-        let mut line = format!("{label}{bar}", bar = lane.bar);
+        let mut line = format!("{label}{pad}{bar}", pad = " ".repeat(gap), bar = lane.bar);
         if let Some(summary) = &lane.summary {
             line.push_str(&format!("  {summary}"));
         } else {

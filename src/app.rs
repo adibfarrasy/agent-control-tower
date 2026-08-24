@@ -137,12 +137,15 @@ impl App {
                     Screen::Form => crate::ui::home::render_form(frame, area, &self.ui, &palette()),
                     Screen::Help => crate::ui::home::render_help(frame, area, &palette()),
                     Screen::Dive => {
-                        let Some(sid) = self.ui.dive_session.clone() else {
-                            return;
+                        let spans = match &self.ui.dive_session {
+                            Some(sid) => snap.subagents.get(sid).cloned().unwrap_or_default(),
+                            None => Vec::new(),
                         };
-                        let spans = snap.subagents.get(&sid).cloned().unwrap_or_default();
                         let lane_rows = lanes(&spans, now, 60);
-                        let stream = stream_lines(self.store.all(), &sid);
+                        let stream = match &self.ui.dive_session {
+                            Some(sid) => stream_lines(self.store.all(), sid),
+                            None => Vec::new(),
+                        };
                         render_dive(frame, area, &self.ui, &lane_rows, &stream, &palette());
                     }
                     _ => {

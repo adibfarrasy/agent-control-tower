@@ -80,13 +80,13 @@ pub fn render_dive(
     stream: &[StreamLine],
     pal: &Palette,
 ) {
+    let pending_rows = if ui.dive_pending.is_some() { 2 } else { 0 };
     let [lanes_area, stream_area, composer_area] = Layout::vertical([
-        Constraint::Length(2 + lanes_rows.len() as u16),
+        Constraint::Length(2 + lanes_rows.len() as u16 + pending_rows),
         Constraint::Fill(1),
         Constraint::Length(3),
     ])
     .areas(area);
-
     let mut lane_lines: Vec<Line> =
         vec![Line::raw("swimlanes — Ctrl+G focus").style(Style::default().fg(pal.dim))];
     if let Some(dir) = &ui.dive_pending {
@@ -194,5 +194,37 @@ mod tests {
         let lanes = lanes(&spans, 100, 20);
         assert!(!lanes[0].running);
         assert_eq!(lanes[0].summary.as_deref(), Some("ok"));
+    }
+
+    #[test]
+    fn pending_dive_renders_banner() {
+        let mut ui = super::super::keys::new_ui_state();
+        ui.screen = super::super::keys::Screen::Dive;
+        ui.dive_pending = Some("/work/x".into());
+        ui.dive_session = None;
+        let backend = ratatui::backend::TestBackend::new(80, 30);
+        let mut terminal = ratatui::Terminal::new(backend).unwrap();
+        terminal
+            .draw(|frame| {
+                render_dive(
+                    frame,
+                    frame.area(),
+                    &ui,
+                    &[],
+                    &[],
+                    &super::super::theme::palette(),
+                );
+            })
+            .unwrap();
+        let rows: Vec<String> = terminal
+            .backend()
+            .buffer()
+            .content
+            .chunks(80)
+            .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
+            .collect();
+        let joined = rows.join("\n");
+        assert!(joined.contains("new session in /work/x"));
+        assert!(joined.contains("type your first prompt"));
     }
 }

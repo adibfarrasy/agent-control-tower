@@ -45,6 +45,8 @@ pub struct App {
     pub sessions_dir: PathBuf,
     mock_seq: u64,
     spawn_dive_file: Option<PathBuf>,
+    last_height: u16,
+    last_width: u16,
 }
 
 enum MainMsg {
@@ -81,6 +83,8 @@ impl App {
             sessions_dir,
             mock_seq: 0,
             spawn_dive_file: None,
+            last_height: 24,
+            last_width: 80,
         })
     }
 
@@ -132,6 +136,10 @@ impl App {
 
         loop {
             self.reconcile_deck();
+            if let Ok(sz) = terminal.size() {
+                self.last_height = sz.height;
+                self.last_width = sz.width;
+            }
             terminal.draw(|frame| {
                 let area = frame.area();
                 let snap = self.snapshot();
@@ -348,6 +356,25 @@ impl App {
                 .unwrap_or_default(),
             None => Vec::new(),
         };
+        let (stream_total, stream_viewport) = match &self.ui.dive_session {
+            Some(sid) => {
+                let content_w = self.last_width.saturating_sub(3).max(1) as usize;
+                let rows: usize = stream_lines(self.store.all(), sid)
+                    .iter()
+                    .flat_map(|l| crate::ui::stream::line_for(l, &crate::ui::theme::palette()))
+                    .map(|l| {
+                        let cells: usize = l.spans.iter().map(|s| s.content.chars().count()).sum();
+                        cells.div_ceil(content_w).max(1)
+                    })
+                    .sum();
+                let lanes_count = snap.subagents.get(sid).map(|s| s.len()).unwrap_or(0);
+                let pending = if self.ui.dive_pending.is_some() { 3 } else { 0 };
+                let lanes_h = 2 + 1 + lanes_count + pending;
+                let viewport = (self.last_height.saturating_sub(lanes_h as u16 + 4 + 2)) as usize;
+                (rows, viewport)
+            }
+            None => (0, 0),
+        };
         Ctx {
             rows,
             working,
@@ -357,6 +384,8 @@ impl App {
             dive_session: self.ui.dive_session.clone(),
             dive_lanes,
             dive_has_review: false,
+            stream_total,
+            stream_viewport,
         }
     }
 
@@ -718,6 +747,8 @@ mod tests {
                 .join(format!("act-app-sessions-{}", std::process::id())),
             mock_seq: 0,
             spawn_dive_file: None,
+            last_height: 24,
+            last_width: 80,
         }
     }
 

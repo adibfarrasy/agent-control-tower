@@ -48,6 +48,7 @@ pub struct DiveState {
     pub lanes_scroll: usize,
     pub branch: Option<String>,
     pub stream_scroll: usize,
+    pub stream_follow: bool,
 }
 
 impl Default for DiveState {
@@ -58,6 +59,7 @@ impl Default for DiveState {
             lanes_scroll: 0,
             branch: None,
             stream_scroll: 0,
+            stream_follow: true,
         }
     }
 }
@@ -155,6 +157,8 @@ pub struct Ctx {
     pub dive_session: Option<SessionId>,
     pub dive_lanes: Vec<String>,
     pub dive_has_review: bool,
+    pub stream_total: usize,
+    pub stream_viewport: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -607,19 +611,49 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
         },
         DiveFocus::Stream => match key {
             Key::PageUp => {
-                ui.dive.stream_scroll = ui.dive.stream_scroll.saturating_add(10);
+                let max_scroll = ctx.stream_total.saturating_sub(ctx.stream_viewport);
+                let cur = if ui.dive.stream_follow {
+                    max_scroll
+                } else {
+                    ui.dive.stream_scroll.min(max_scroll)
+                };
+                ui.dive.stream_scroll = cur.saturating_sub(10);
+                ui.dive.stream_follow = false;
                 Effect::None
             }
             Key::PageDown => {
-                ui.dive.stream_scroll = ui.dive.stream_scroll.saturating_sub(10);
+                let max_scroll = ctx.stream_total.saturating_sub(ctx.stream_viewport);
+                let cur = if ui.dive.stream_follow {
+                    max_scroll
+                } else {
+                    ui.dive.stream_scroll.min(max_scroll)
+                };
+                let new = (cur + 10).min(max_scroll);
+                ui.dive.stream_scroll = new;
+                ui.dive.stream_follow = new >= max_scroll;
                 Effect::None
             }
             Key::Up | Key::Char('k') => {
-                ui.dive.stream_scroll = ui.dive.stream_scroll.saturating_add(1);
+                let max_scroll = ctx.stream_total.saturating_sub(ctx.stream_viewport);
+                let cur = if ui.dive.stream_follow {
+                    max_scroll
+                } else {
+                    ui.dive.stream_scroll.min(max_scroll)
+                };
+                ui.dive.stream_scroll = cur.saturating_sub(1);
+                ui.dive.stream_follow = false;
                 Effect::None
             }
             Key::Down | Key::Char('j') => {
-                ui.dive.stream_scroll = ui.dive.stream_scroll.saturating_sub(1);
+                let max_scroll = ctx.stream_total.saturating_sub(ctx.stream_viewport);
+                let cur = if ui.dive.stream_follow {
+                    max_scroll
+                } else {
+                    ui.dive.stream_scroll.min(max_scroll)
+                };
+                let new = (cur + 1).min(max_scroll);
+                ui.dive.stream_scroll = new;
+                ui.dive.stream_follow = new >= max_scroll;
                 Effect::None
             }
             Key::Ctrl('g') => Effect::FocusLanes,
@@ -740,6 +774,8 @@ mod tests {
             dive_session: None,
             dive_lanes: vec![],
             dive_has_review: false,
+            stream_total: 100,
+            stream_viewport: 20,
         }
     }
 
@@ -996,25 +1032,27 @@ mod tests {
         ui.screen = Screen::Dive;
         ui.dive.focus = DiveFocus::Stream;
         ui.dive_session = Some("s1".into());
-        assert_eq!(ui.dive.stream_scroll, 0);
-        // k scrolls up (older), j scrolls down (newer).
+        assert!(ui.dive.stream_follow);
+        // k scrolls up (older): leaves follow, pinned one row above the latest.
         handle_key(
             &mut ui,
             &key(KeyCode::Char('k'), KeyModifiers::NONE),
             &ctx(),
         );
-        assert_eq!(ui.dive.stream_scroll, 1);
+        assert!(!ui.dive.stream_follow);
+        assert_eq!(ui.dive.stream_scroll, 79); // max_scroll(80) - 1
+        // j scrolls down (newer): back to following the latest.
         handle_key(
             &mut ui,
             &key(KeyCode::Char('j'), KeyModifiers::NONE),
             &ctx(),
         );
-        assert_eq!(ui.dive.stream_scroll, 0);
-        // Arrow keys too.
+        assert!(ui.dive.stream_follow);
+        // Arrow keys behave the same.
         handle_key(&mut ui, &key(KeyCode::Up, KeyModifiers::NONE), &ctx());
-        assert_eq!(ui.dive.stream_scroll, 1);
+        assert!(!ui.dive.stream_follow);
         handle_key(&mut ui, &key(KeyCode::Down, KeyModifiers::NONE), &ctx());
-        assert_eq!(ui.dive.stream_scroll, 0);
+        assert!(ui.dive.stream_follow);
     }
 
     #[test]

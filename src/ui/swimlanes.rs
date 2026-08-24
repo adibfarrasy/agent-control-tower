@@ -138,7 +138,7 @@ pub fn render_dive(
     ])
     .areas(area);
     let mut lane_lines: Vec<Line> =
-        vec![Line::raw("swimlanes — Ctrl+G focus").style(Style::default().fg(pal.dim))];
+        vec![Line::raw("swimlanes — Ctrl+G toggle focus").style(Style::default().fg(pal.dim))];
     if let Some(dir) = &ui.dive_pending {
         lane_lines.push(
             Line::raw(format!("▸ new session in {dir}"))
@@ -191,35 +191,56 @@ pub fn render_dive(
         .iter()
         .flat_map(|l| super::stream::line_for(l, pal))
         .collect();
-    // The Paragraph clips at the bottom; anchor to the newest lines so the
-    // latest messages are always visible instead of a cut-off top.
-    let max_lines = stream_area.height.saturating_sub(2) as usize;
-    let total = stream_lines.len();
-    let scroll = ui.dive.stream_scroll.min(total.saturating_sub(max_lines));
-    let (start, end) = if total > max_lines {
-        (total - max_lines - scroll, total - scroll)
-    } else {
-        (0, total)
-    };
     let block = Block::bordered()
         .title("stream")
         .border_style(Style::default().fg(pal.border));
     let inner = block.inner(stream_area);
     let [content_area, sb_area] =
         Layout::horizontal([Constraint::Fill(1), Constraint::Length(1)]).areas(inner);
+    let content_w = content_area.width.max(1) as usize;
+    // Wrap-aware scrolling: a logical line can span several rows, so the
+    // viewport and scrollbar must count rows, not lines.
+    let row_counts: Vec<usize> = stream_lines
+        .iter()
+        .map(|l| {
+            let cells: usize = l.spans.iter().map(|s| s.content.chars().count()).sum();
+            cells.div_ceil(content_w).max(1)
+        })
+        .collect();
+    let total_rows: usize = row_counts.iter().sum();
+    let max_lines = stream_area.height.saturating_sub(2) as usize;
+    let max_start = total_rows.saturating_sub(max_lines);
+    // Following (default) anchors to the latest rows; once the user scrolls
+    // up, the window is pinned to an absolute row so new messages append
+    // below instead of yanking the view.
+    let start_row = if ui.dive.stream_follow {
+        max_start
+    } else {
+        ui.dive.stream_scroll.min(max_start)
+    };
+    // First logical line that covers the starting row.
+    let mut line_start = 0usize;
+    let mut acc = 0usize;
+    for (i, rc) in row_counts.iter().enumerate() {
+        if acc + rc > start_row {
+            line_start = i;
+            break;
+        }
+        acc += rc;
+    }
     frame.render_widget(block, stream_area);
     frame.render_widget(
-        Paragraph::new(stream_lines[start..end].to_vec())
-            .wrap(Wrap { trim: false })
-            .style(Style::default().fg(pal.border)),
+        Paragraph::new(stream_lines[line_start..].to_vec()).wrap(Wrap { trim: false }),
         content_area,
     );
-    if total > max_lines {
+    if total_rows > max_lines {
         let sb = Scrollbar::new(ScrollbarOrientation::VerticalRight)
             .begin_symbol(Some("↑"))
             .end_symbol(Some("↓"));
-        let mut state = ScrollbarState::new(total)
-            .position(scroll)
+        // Position is the offset from the content's top (first visible row),
+        // so the thumb sits at the top when viewing the earliest messages.
+        let mut state = ScrollbarState::new(total_rows)
+            .position(start_row)
             .viewport_content_length(max_lines);
         frame.render_stateful_widget(sb, sb_area, &mut state);
     }

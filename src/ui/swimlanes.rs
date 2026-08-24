@@ -74,6 +74,7 @@ fn lane_style(running: bool, state: SubagentState, pal: &Palette) -> Style {
 
 const SPINNER: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_dive(
     frame: &mut Frame,
     area: Rect,

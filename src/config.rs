@@ -13,6 +13,7 @@ pub struct Config {
     pub archive_both: bool,
     pub terminal: TerminalKind,
     pub permission_mode: String,
+    pub allowed_tools: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -23,6 +24,7 @@ struct ConfigFile {
     archive_both: Option<bool>,
     terminal: Option<String>,
     permission_mode: Option<String>,
+    allowed_tools: Option<Vec<String>>,
 }
 
 impl Config {
@@ -49,6 +51,7 @@ impl Config {
                 .map(|s| parse_terminal(&s))
                 .unwrap_or(defaults.terminal),
             permission_mode: file.permission_mode.unwrap_or(defaults.permission_mode),
+            allowed_tools: file.allowed_tools.unwrap_or_default(),
         }
     }
 }
@@ -63,6 +66,7 @@ impl Default for Config {
             archive_both: true,
             terminal: TerminalKind::Auto,
             permission_mode: "acceptEdits".to_string(),
+            allowed_tools: Vec::new(),
         }
     }
 }
@@ -78,6 +82,7 @@ mod tests {
         assert!(cfg.archive_both);
         assert_eq!(cfg.terminal, TerminalKind::Auto);
         assert_eq!(cfg.permission_mode, "acceptEdits");
+        assert!(cfg.allowed_tools.is_empty());
     }
 
     #[test]
@@ -87,7 +92,7 @@ mod tests {
         let path = dir.join("config.json");
         std::fs::write(
             &path,
-            r#"{"claude_binary":"claude-nightly","archive_both":false,"terminal":"kitty","permission_mode":"bypassPermissions"}"#,
+            r#"{"claude_binary":"claude-nightly","archive_both":false,"terminal":"kitty","permission_mode":"bypassPermissions","allowed_tools":["Bash(cargo:*:*)"]}"#,
         )
         .unwrap();
         let cfg = Config::load(Some(&path));
@@ -95,6 +100,7 @@ mod tests {
         assert!(!cfg.archive_both);
         assert_eq!(cfg.terminal, TerminalKind::Kitty);
         assert_eq!(cfg.permission_mode, "bypassPermissions");
+        assert_eq!(cfg.allowed_tools, vec!["Bash(cargo:*:*)".to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

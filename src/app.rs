@@ -17,9 +17,10 @@ use crate::provider::tailer::{TailMeta, Tailer};
 use crate::provider::{Ingest, Provider};
 use crate::ui::complete;
 use crate::ui::home::{HomeView, build_view, render_home, visible_rows};
+use crate::ui::keys::Key;
 use crate::ui::keys::{
     Ctx, DiveFocus, DiveState, Effect, HomeFocus, Screen, SectionKind, UiState, handle_key,
-    is_archive_key, new_ui_state,
+    is_archive_key, new_ui_state, scroll_stream,
 };
 use crate::ui::stream::stream_lines;
 use crate::ui::swimlanes::{lanes, render_dive};
@@ -52,6 +53,7 @@ pub struct App {
 enum MainMsg {
     Tick,
     Key(crossterm::event::KeyEvent),
+    Scroll(bool),
     Ingest(Ingest),
 }
 
@@ -111,6 +113,16 @@ impl App {
                                 continue;
                             }
                             if tx.send(MainMsg::Key(k)).is_err() {
+                                break;
+                            }
+                        }
+                        Ok(crossterm::event::Event::Mouse(m)) => {
+                            let up = match m.kind {
+                                crossterm::event::MouseEventKind::ScrollUp => true,
+                                crossterm::event::MouseEventKind::ScrollDown => false,
+                                _ => continue,
+                            };
+                            if tx.send(MainMsg::Scroll(up)).is_err() {
                                 break;
                             }
                         }
@@ -252,6 +264,7 @@ impl App {
                     }
                 }
                 Ok(MainMsg::Tick) => {}
+                Ok(MainMsg::Scroll(up)) => self.handle_scroll(up),
                 Ok(MainMsg::Ingest(ingest)) => self.handle_ingest(ingest),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -337,6 +350,23 @@ impl App {
             .cloned()
             .collect();
         self.ui.deck_order = [fresh, kept].concat();
+    }
+
+    fn handle_scroll(&mut self, up: bool) {
+        if self.ui.screen == Screen::Dive && self.ui.dive_session.is_some() {
+            let ctx = self.refresh_ctx();
+            let key = if up { Key::Up } else { Key::Down };
+            for _ in 0..3 {
+                scroll_stream(&mut self.ui, &key, &ctx);
+            }
+        } else if self.ui.screen == Screen::Home {
+            let ctx = self.refresh_ctx();
+            if up {
+                self.ui.home.cursor = self.ui.home.cursor.saturating_sub(3);
+            } else if !ctx.rows.is_empty() {
+                self.ui.home.cursor = (self.ui.home.cursor + 3).min(ctx.rows.len() - 1);
+            }
+        }
     }
 
     fn refresh_ctx(&self) -> Ctx {

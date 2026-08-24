@@ -83,8 +83,11 @@ fn risk_for_tool(tool_name: Option<&str>) -> Risk {
 /// preview of its content).
 fn tool_detail(name: &str, input: Option<&Value>) -> Option<String> {
     let input = input?;
-    let s = match name {
-        "Bash" => input.get("command").and_then(|v| v.as_str()),
+    let s: Option<String> = match name {
+        "Bash" => input
+            .get("command")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
         "Write" | "Edit" | "NotebookEdit" => {
             let path = input
                 .get("file_path")
@@ -94,12 +97,15 @@ fn tool_detail(name: &str, input: Option<&Value>) -> Option<String> {
             let snippet = content.lines().next().unwrap_or("").trim();
             let snippet: String = snippet.chars().take(50).collect();
             if snippet.is_empty() {
-                path.to_string()
+                Some(path.to_string())
             } else {
-                format!("{path} — \"{snippet}\"…")
+                Some(format!("{path} — \"{snippet}\"…"))
             }
         }
-        "Read" | "Grep" | "Glob" | "LS" => input.get("path").and_then(|v| v.as_str()),
+        "Read" | "Grep" | "Glob" | "LS" => input
+            .get("path")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string()),
         _ => None,
     };
     s.map(|s| {

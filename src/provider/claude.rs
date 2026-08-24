@@ -12,15 +12,22 @@ pub struct ClaudeProvider {
     pub binary: String,
     pub out_dir: PathBuf,
     pub permission_mode: String,
+    pub allowed_tools: Vec<String>,
 }
 
 impl ClaudeProvider {
     #[allow(dead_code)]
-    pub fn new(binary: String, out_dir: PathBuf, permission_mode: String) -> Self {
+    pub fn new(
+        binary: String,
+        out_dir: PathBuf,
+        permission_mode: String,
+        allowed_tools: Vec<String>,
+    ) -> Self {
         Self {
             binary,
             out_dir,
             permission_mode,
+            allowed_tools,
         }
     }
 }
@@ -35,6 +42,7 @@ pub fn stream_argv(
     session_id: Option<&str>,
     resume: bool,
     permission_mode: &str,
+    allowed_tools: &[String],
 ) -> Vec<String> {
     let mut argv = vec![binary.to_string(), "-p".to_string()];
     if let Some(p) = prompt {
@@ -55,6 +63,10 @@ pub fn stream_argv(
         "--permission-mode".to_string(),
         permission_mode.to_string(),
     ]);
+    for tool in allowed_tools {
+        argv.push("--allowedTools".to_string());
+        argv.push(tool.clone());
+    }
     argv
 }
 
@@ -86,6 +98,7 @@ impl Provider for ClaudeProvider {
             None,
             false,
             &self.permission_mode,
+            &self.allowed_tools,
         );
         let pid = spawn_stream(std::path::Path::new(dir), &file, argv)?;
         Ok(SessionHandle {
@@ -109,6 +122,7 @@ impl Provider for ClaudeProvider {
             Some(session_id),
             true,
             &self.permission_mode,
+            &self.allowed_tools,
         );
         let out = OpenOptions::new().create(true).append(true).open(&file)?;
         let stderr = OpenOptions::new()
@@ -160,7 +174,14 @@ mod tests {
 
     #[test]
     fn stream_argv_builds_spawn_command() {
-        let argv = stream_argv("claude", Some("fix the bug"), None, false, "acceptEdits");
+        let argv = stream_argv(
+            "claude",
+            Some("fix the bug"),
+            None,
+            false,
+            "acceptEdits",
+            &[],
+        );
         assert_eq!(argv[0], "claude");
         assert!(argv.contains(&"--forward-subagent-text".to_string()));
         assert!(argv.contains(&"fix the bug".to_string()));
@@ -182,7 +203,14 @@ mod tests {
 
     #[test]
     fn stream_argv_builds_resume_command() {
-        let argv = stream_argv("claude", Some("continue"), Some("abc"), true, "acceptEdits");
+        let argv = stream_argv(
+            "claude",
+            Some("continue"),
+            Some("abc"),
+            true,
+            "acceptEdits",
+            &[],
+        );
         let resume_at = argv.iter().position(|a| a == "--resume").unwrap();
         assert_eq!(argv[resume_at + 1], "abc");
     }

@@ -28,7 +28,10 @@ cargo run
 ## Config
 
 `~/.config/agent-control-tower/config.json` (or `--config`):
-`{"claude_binary":"claude","base_dir":"~/.agent-control-tower","archive_both":true,"terminal":"auto"}`
+`{"claude_binary":"claude","base_dir":"~/.agent-control-tower","archive_both":true,"terminal":"auto","permission_mode":"acceptEdits","allowed_tools":[]}`
+
+- `permission_mode`: how headless runs pre-authorize (`acceptEdits` = file edits, `bypassPermissions` = everything, `plan`).
+- `allowed_tools`: claude tool-allow patterns, e.g. `["Bash(cargo:*:*)", "Bash(git status:*:*)"]` to let the agent run cargo/git without approval.
 
 ## How it works
 

@@ -548,6 +548,36 @@ fn handle_switcher(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
     }
 }
 
+pub fn scroll_stream(ui: &mut UiState, key: &Key, ctx: &Ctx) {
+    let max_scroll = ctx.stream_total.saturating_sub(ctx.stream_viewport);
+    let cur = if ui.dive.stream_follow {
+        max_scroll
+    } else {
+        ui.dive.stream_scroll.min(max_scroll)
+    };
+    match key {
+        Key::Up | Key::Char('k') => {
+            ui.dive.stream_scroll = cur.saturating_sub(1);
+            ui.dive.stream_follow = false;
+        }
+        Key::Down | Key::Char('j') => {
+            let new = (cur + 1).min(max_scroll);
+            ui.dive.stream_scroll = new;
+            ui.dive.stream_follow = new >= max_scroll;
+        }
+        Key::PageUp => {
+            ui.dive.stream_scroll = cur.saturating_sub(10);
+            ui.dive.stream_follow = false;
+        }
+        Key::PageDown => {
+            let new = (cur + 10).min(max_scroll);
+            ui.dive.stream_scroll = new;
+            ui.dive.stream_follow = new >= max_scroll;
+        }
+        _ => {}
+    }
+}
+
 fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
     let session = ui.dive_session.clone().or_else(|| ctx.dive_session.clone());
     if session.is_none() && ui.dive_pending.is_none() {
@@ -577,7 +607,23 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 Effect::None
             }
             k => {
-                edit(&mut ui.composer, k);
+                // With nothing typed, scrolling keys scroll the stream instead
+                // of inserting (j/k/arrows/PgUp/PgDn).
+                if ui.composer.text.is_empty()
+                    && matches!(
+                        k,
+                        Key::Char('j')
+                            | Key::Char('k')
+                            | Key::Up
+                            | Key::Down
+                            | Key::PageUp
+                            | Key::PageDown
+                    )
+                {
+                    scroll_stream(ui, k, ctx);
+                } else {
+                    edit(&mut ui.composer, k);
+                }
                 Effect::None
             }
         },
@@ -610,50 +656,8 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
             _ => Effect::None,
         },
         DiveFocus::Stream => match key {
-            Key::PageUp => {
-                let max_scroll = ctx.stream_total.saturating_sub(ctx.stream_viewport);
-                let cur = if ui.dive.stream_follow {
-                    max_scroll
-                } else {
-                    ui.dive.stream_scroll.min(max_scroll)
-                };
-                ui.dive.stream_scroll = cur.saturating_sub(10);
-                ui.dive.stream_follow = false;
-                Effect::None
-            }
-            Key::PageDown => {
-                let max_scroll = ctx.stream_total.saturating_sub(ctx.stream_viewport);
-                let cur = if ui.dive.stream_follow {
-                    max_scroll
-                } else {
-                    ui.dive.stream_scroll.min(max_scroll)
-                };
-                let new = (cur + 10).min(max_scroll);
-                ui.dive.stream_scroll = new;
-                ui.dive.stream_follow = new >= max_scroll;
-                Effect::None
-            }
-            Key::Up | Key::Char('k') => {
-                let max_scroll = ctx.stream_total.saturating_sub(ctx.stream_viewport);
-                let cur = if ui.dive.stream_follow {
-                    max_scroll
-                } else {
-                    ui.dive.stream_scroll.min(max_scroll)
-                };
-                ui.dive.stream_scroll = cur.saturating_sub(1);
-                ui.dive.stream_follow = false;
-                Effect::None
-            }
-            Key::Down | Key::Char('j') => {
-                let max_scroll = ctx.stream_total.saturating_sub(ctx.stream_viewport);
-                let cur = if ui.dive.stream_follow {
-                    max_scroll
-                } else {
-                    ui.dive.stream_scroll.min(max_scroll)
-                };
-                let new = (cur + 1).min(max_scroll);
-                ui.dive.stream_scroll = new;
-                ui.dive.stream_follow = new >= max_scroll;
+            Key::PageUp | Key::PageDown | Key::Up | Key::Down | Key::Char('k') | Key::Char('j') => {
+                scroll_stream(ui, key, ctx);
                 Effect::None
             }
             Key::Ctrl('g') => Effect::FocusLanes,

@@ -11,7 +11,8 @@ use std::path::PathBuf;
 use app::App;
 use config::Config;
 use crossterm::event::{
-    KeyboardEnhancementFlags, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
+    DisableMouseCapture, EnableMouseCapture, KeyboardEnhancementFlags, PopKeyboardEnhancementFlags,
+    PushKeyboardEnhancementFlags,
 };
 use crossterm::execute;
 use provider::seed::Scenario;
@@ -58,6 +59,7 @@ fn main() -> io::Result<()> {
             config.claude_binary.clone(),
             config.base_dir.join("sessions"),
             config.permission_mode.clone(),
+            config.allowed_tools.clone(),
         ))
     };
 
@@ -75,13 +77,18 @@ fn main() -> io::Result<()> {
             KeyboardEnhancementFlags::REPORT_ALL_KEYS_AS_ESCAPE_CODES
                 | KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES
                 | KeyboardEnhancementFlags::REPORT_EVENT_TYPES
-        )
+        ),
+        EnableMouseCapture
     )?;
 
     let mut app = App::new(app_config, provider, demo)?;
     let result = app.run(&mut terminal);
 
-    let _ = execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
+    let _ = execute!(
+        std::io::stdout(),
+        PopKeyboardEnhancementFlags,
+        DisableMouseCapture
+    );
     restore();
     result
 }

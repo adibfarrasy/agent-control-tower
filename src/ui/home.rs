@@ -9,8 +9,8 @@ use ratatui::widgets::{Block, Paragraph, Wrap};
 use crate::model::event::{Event, Risk, SessionId, StoredEvent, Timestamp};
 use crate::model::session::{EventExt, SessionStatus, Snapshot, elapsed_label};
 
+use super::deck::deck_edges;
 use super::deck::deck_lines;
-use super::deck::deck_more;
 use super::keys::{HomeFocus, RowRef, SectionKind, Sections, UiState};
 use super::theme::Palette;
 
@@ -177,22 +177,19 @@ pub fn render_home(frame: &mut Frame, area: Rect, view: &HomeView, ui: &UiState,
     );
 
     let mut lines: Vec<Line> = Vec::new();
+    // The body Paragraph has its own border, so card content fits its inner
+    // width; sizing to the outer area would overflow and wrap.
+    let card_w = body.width.saturating_sub(2) as usize;
     if !view.cards.is_empty() {
         lines.push(
             Line::raw("Need Your Review")
                 .style(Style::default().fg(pal.accent).add_modifier(Modifier::BOLD)),
         );
-        let card_lines = deck_lines(
-            &view.cards[0],
-            area.width as usize,
-            ui.home.cursor == 0,
-            pal,
-        );
-        for l in card_lines {
+        for l in deck_lines(&view.cards[0], card_w, ui.home.cursor == 0, pal) {
             lines.push(l);
         }
-        if let Some(more) = deck_more(view.cards.len(), area.width as usize, pal) {
-            lines.push(more);
+        for l in deck_edges(view.cards.len(), card_w, pal) {
+            lines.push(l);
         }
     } else {
         lines.push(

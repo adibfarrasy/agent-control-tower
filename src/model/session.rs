@@ -109,28 +109,24 @@ pub fn project(events: &[StoredEvent], now: Timestamp) -> Snapshot {
                     },
                 );
             }
-            Event::Bookmark { session, ts } => {
+            Event::Bookmark { session, .. } => {
                 if let Some(s) = sessions.get_mut(session) {
                     s.kind = SessionKind::Working;
-                    s.last_activity = s.last_activity.max(*ts);
                 }
             }
-            Event::Unbookmark { session, ts } => {
+            Event::Unbookmark { session, .. } => {
                 if let Some(s) = sessions.get_mut(session) {
                     s.kind = SessionKind::OneOff;
-                    s.last_activity = s.last_activity.max(*ts);
                 }
             }
-            Event::SessionArchived { session, ts } => {
+            Event::SessionArchived { session, .. } => {
                 if let Some(s) = sessions.get_mut(session) {
                     s.kind = SessionKind::Archived;
-                    s.last_activity = s.last_activity.max(*ts);
                 }
             }
-            Event::SessionUnarchived { session, ts } => {
+            Event::SessionUnarchived { session, .. } => {
                 if let Some(s) = sessions.get_mut(session) {
                     s.kind = SessionKind::OneOff;
-                    s.last_activity = s.last_activity.max(*ts);
                 }
             }
             Event::Permission { session, .. } => {
@@ -140,6 +136,8 @@ pub fn project(events: &[StoredEvent], now: Timestamp) -> Snapshot {
                 }
                 permissions.push(&stored.event);
             }
+            // Resolution is bookkeeping, not activity: it must not bump last_activity,
+            // so it is kept out of the catch-all below.
             Event::Resolution { permission, .. } => resolved.push(permission.clone()),
             Event::Result { session, ts, .. } => {
                 if let Some(s) = sessions.get_mut(session) {
@@ -516,5 +514,84 @@ mod tests {
         assert_eq!(elapsed_label(1000, 5000), "4s");
         assert_eq!(elapsed_label(1000, 61_000), "1m");
         assert_eq!(elapsed_label(1000, 3_661_000), "1h");
+    }
+
+    #[test]
+    fn archiving_and_resolution_do_not_bump_last_activity() {
+        let events = vec![
+            ev(
+                1,
+                Event::SessionCreated {
+                    session: "s1".into(),
+                    name: "a".into(),
+                    dir: "/d".into(),
+                    ts: 1000,
+                },
+            ),
+            ev(
+                2,
+                Event::User {
+                    session: "s1".into(),
+                    text: "work".into(),
+                    ts: 5000,
+                },
+            ),
+            ev(
+                3,
+                Event::SessionArchived {
+                    session: "s1".into(),
+                    ts: 9000,
+                },
+            ),
+        ];
+        let snap = project(&events, 10_000);
+        assert_eq!(
+            session_by_id(&snap, &"s1".into()).unwrap().last_activity,
+            5000
+        );
+
+        let events = vec![
+            ev(
+                1,
+                Event::SessionCreated {
+                    session: "s1".into(),
+                    name: "a".into(),
+                    dir: "/d".into(),
+                    ts: 1000,
+                },
+            ),
+            ev(
+                2,
+                Event::User {
+                    session: "s1".into(),
+                    text: "work".into(),
+                    ts: 5000,
+                },
+            ),
+            ev(
+                3,
+                Event::Permission {
+                    session: "s1".into(),
+                    id: "p1".into(),
+                    action: "x".into(),
+                    risk: Risk::Low,
+                    ts: 6000,
+                },
+            ),
+            ev(
+                4,
+                Event::Resolution {
+                    session: "s1".into(),
+                    permission: "p1".into(),
+                    outcome: ResolutionOutcome::Instructed,
+                    ts: 9000,
+                },
+            ),
+        ];
+        let snap = project(&events, 10_000);
+        assert_eq!(
+            session_by_id(&snap, &"s1".into()).unwrap().last_activity,
+            6000
+        );
     }
 }

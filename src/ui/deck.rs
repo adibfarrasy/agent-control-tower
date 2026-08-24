@@ -60,23 +60,38 @@ pub fn deck_lines(
     vec![top, name, sep, action, meta, bottom]
 }
 
-/// The stacked-edge line under the front card, e.g. `└── + 2 more ──┘`.
-pub fn deck_more(count: usize, width: usize, pal: &Palette) -> Option<Line<'static>> {
-    if count <= 1 {
-        return None;
+/// The stacked edge lines under the front card, matching the reference: up to
+/// two cards peek out below, each indented one more column.
+pub fn deck_edges(count: usize, width: usize, pal: &Palette) -> Vec<Line<'static>> {
+    let mut out = Vec::new();
+    for i in 1..=count.saturating_sub(1).min(2) {
+        let more = if i == 2 && count > 3 {
+            Some(count - 3)
+        } else {
+            None
+        };
+        out.push(edge_line(i, width, more, pal));
     }
-    let inner = width.saturating_sub(2).max(4);
-    let label = format!("+ {} more", count - 1);
-    let pad_len = inner.saturating_sub(label.chars().count());
-    let left = pad_len / 2;
-    let right = pad_len - left;
-    Some(
+    out
+}
+
+fn edge_line(indent: usize, width: usize, more: Option<usize>, pal: &Palette) -> Line<'static> {
+    let inner = width.saturating_sub(2 * indent + 2).max(2);
+    let pad = " ".repeat(indent);
+    let border = Style::default().fg(pal.border);
+    if let Some(n) = more {
+        let label = format!("+ {n} more");
+        let dashes = inner.saturating_sub(label.chars().count());
+        let left = dashes / 2;
+        let right = dashes - left;
         Line::raw(format!(
-            "└{}{}{}┘",
+            "{pad}└{}{}{}┘",
             "─".repeat(left),
             label,
             "─".repeat(right)
         ))
-        .style(Style::default().fg(pal.border)),
-    )
+        .style(border)
+    } else {
+        Line::raw(format!("{pad}└{}┘", "─".repeat(inner))).style(border)
+    }
 }

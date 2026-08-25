@@ -1,52 +1,5 @@
 use ratatui::style::Color;
 
-/// Default subagent lane colors (config `lane_colors` overrides).
-pub const LANE_DEFAULT: [Color; 6] = [
-    Color::Cyan,
-    Color::Yellow,
-    Color::Magenta,
-    Color::Green,
-    Color::Blue,
-    Color::White,
-];
-
-/// Parse a config color string (name or hex `#rrggbb`) into a ratatui Color.
-/// Unknown names fall back to gray.
-pub fn parse_color(s: &str) -> Color {
-    let t = s.trim().to_lowercase();
-    if let Some(hex) = t.strip_prefix('#') {
-        if hex.len() == 6
-            && let (Ok(r), Ok(g), Ok(b)) = (
-                u8::from_str_radix(&hex[0..2], 16),
-                u8::from_str_radix(&hex[2..4], 16),
-                u8::from_str_radix(&hex[4..6], 16),
-            )
-        {
-            return Color::Rgb(r, g, b);
-        }
-        return Color::Gray;
-    }
-    match t.as_str() {
-        "black" => Color::Black,
-        "red" => Color::Red,
-        "green" => Color::Green,
-        "yellow" => Color::Yellow,
-        "blue" => Color::Blue,
-        "magenta" => Color::Magenta,
-        "cyan" => Color::Cyan,
-        "gray" | "grey" => Color::Gray,
-        "darkgray" | "darkgrey" => Color::DarkGray,
-        "lightred" => Color::LightRed,
-        "lightgreen" => Color::LightGreen,
-        "lightyellow" => Color::LightYellow,
-        "lightblue" => Color::LightBlue,
-        "lightmagenta" => Color::LightMagenta,
-        "lightcyan" => Color::LightCyan,
-        "white" => Color::White,
-        _ => Color::Gray,
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
     pub accent: Color,

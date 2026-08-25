@@ -405,15 +405,36 @@ pub fn render_help(frame: &mut Frame, area: Rect, pal: &Palette) {
         ("", Modifier::empty(), pal.border),
         ("Dive", Modifier::BOLD, pal.accent),
         (
-            "  Ctrl+G swimlanes  j/k navigate lanes  Enter branch evidence",
+            "  Ctrl+G switch lanes ⇄ stream focus",
             Modifier::empty(),
             pal.border,
         ),
         (
-            "  i composer (headless follow-up)  h handoff to terminal  Esc back",
+            "  j/k or ↑/↓ scroll stream (lanes: navigate)  PgUp/PgDn jump",
             Modifier::empty(),
             pal.border,
         ),
+        (
+            "  Enter branch into a lane    e expand/collapse tool details",
+            Modifier::empty(),
+            pal.border,
+        ),
+        (
+            "  i composer (headless follow-up)  h handoff to terminal",
+            Modifier::empty(),
+            pal.border,
+        ),
+        (
+            "  x kill run     p pause/resume     Esc back (second Esc leaves)",
+            Modifier::empty(),
+            pal.border,
+        ),
+        (
+            "  c copy transcript   v visual-select   y copy selection",
+            Modifier::empty(),
+            pal.border,
+        ),
+        ("  ? help        q quit", Modifier::empty(), pal.border),
         ("", Modifier::empty(), pal.border),
         ("New session", Modifier::BOLD, pal.accent),
         (

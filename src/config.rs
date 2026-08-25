@@ -15,7 +15,6 @@ pub struct Config {
     pub permission_mode: String,
     pub allowed_tools: Vec<String>,
     pub mouse_capture: bool,
-    pub lane_colors: Vec<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -28,7 +27,6 @@ struct ConfigFile {
     permission_mode: Option<String>,
     allowed_tools: Option<Vec<String>>,
     mouse_capture: Option<bool>,
-    lane_colors: Option<Vec<String>>,
 }
 
 impl Config {
@@ -65,19 +63,8 @@ impl Config {
             permission_mode: file.permission_mode.unwrap_or(defaults.permission_mode),
             allowed_tools: file.allowed_tools.unwrap_or_default(),
             mouse_capture: file.mouse_capture.unwrap_or(true),
-            lane_colors: file
-                .lane_colors
-                .filter(|c| !c.is_empty())
-                .unwrap_or_else(default_lane_colors),
         }
     }
-}
-
-fn default_lane_colors() -> Vec<String> {
-    ["cyan", "yellow", "magenta", "green", "blue", "white"]
-        .iter()
-        .map(|s| s.to_string())
-        .collect()
 }
 
 impl Default for Config {
@@ -92,7 +79,6 @@ impl Default for Config {
             permission_mode: "acceptEdits".to_string(),
             allowed_tools: Vec::new(),
             mouse_capture: true,
-            lane_colors: default_lane_colors(),
         }
     }
 }

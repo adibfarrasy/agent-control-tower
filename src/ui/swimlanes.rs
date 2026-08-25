@@ -2,7 +2,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Color, Modifier, Style};
+use ratatui::style::{Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
 
@@ -281,8 +281,7 @@ pub fn render_dive(
     turn_secs: u64,
     expand_details: bool,
     pal: &Palette,
-    lane_colors: &[Color],
-) {
+) -> (Rect, Rect, Rect) {
     // The lanes block caps at LANES_MAX_H rows (time axis + pending + lanes)
     // and scrolls within that window like the stream.
     let pending_lines = if ui.dive_pending.is_some() { 3 } else { 0 };
@@ -320,7 +319,6 @@ pub fn render_dive(
             );
         }
     }
-    let mut sub_lane_idx = 0usize;
     for (i, lane) in lanes_rows.iter().enumerate() {
         let indent = "  ".repeat(lane.depth);
         let selected = ui.dive.focus == DiveFocus::Lanes && ui.dive.lanes_sel == i;
@@ -335,23 +333,7 @@ pub fn render_dive(
         let line = format!("{label}{pad}{bar}", pad = " ".repeat(gap), bar = lane.bar);
         // Subagent lanes alternate through six colors; the main lane keeps its
         // state-based colors. Failed always reads as red.
-        let mut style = if lane.main {
-            lane_style(lane.running, lane.state, pal)
-        } else if lane.state == SubagentState::Failed {
-            Style::default().fg(pal.failed)
-        } else if lane.running {
-            // Active subagent lanes share the main agent's color so in-flight
-            // work reads as one accent; only finished lanes get per-lane colors.
-            Style::default().fg(pal.running)
-        } else {
-            let color = if lane_colors.is_empty() {
-                super::theme::LANE_DEFAULT[sub_lane_idx % super::theme::LANE_DEFAULT.len()]
-            } else {
-                lane_colors[sub_lane_idx % lane_colors.len()]
-            };
-            Style::default().fg(color).add_modifier(Modifier::DIM)
-        };
-        sub_lane_idx += usize::from(!lane.main);
+        let mut style = lane_style(lane.running, lane.state, pal);
         if selected {
             style = style.add_modifier(Modifier::BOLD);
         }
@@ -371,7 +353,7 @@ pub fn render_dive(
             .cloned(),
     );
     let block = Block::bordered()
-        .title("lanes")
+        .title("lanes · Ctrl+G ⇄ stream")
         .border_style(Style::default().fg(pal.border));
     let inner = block.inner(lanes_area);
     let [lanes_content, lanes_sb] =
@@ -494,6 +476,7 @@ pub fn render_dive(
         .wrap(Wrap { trim: false }),
         composer_area,
     );
+    (lanes_area, stream_area, composer_area)
 }
 
 #[cfg(test)]
@@ -640,7 +623,6 @@ mod tests {
                     3,
                     false,
                     &super::super::theme::palette(),
-                    &super::super::theme::LANE_DEFAULT,
                 );
             })
             .unwrap();
@@ -742,7 +724,6 @@ mod tests {
                     0,
                     false,
                     &super::super::theme::palette(),
-                    &super::super::theme::LANE_DEFAULT,
                 );
             })
             .unwrap();

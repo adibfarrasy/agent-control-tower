@@ -39,6 +39,13 @@ pub struct App {
     pub cfg: Config,
     pub pids: HashMap<SessionId, u32>,
     pub paused: HashSet<SessionId>,
+    dive_rects: std::cell::RefCell<
+        Option<(
+            ratatui::layout::Rect,
+            ratatui::layout::Rect,
+            ratatui::layout::Rect,
+        )>,
+    >,
     pub tailers: HashMap<String, Tailer>,
     pub pending: HashMap<PathBuf, PendingSession>,
     pub first_prompt: HashMap<SessionId, String>,
@@ -55,6 +62,7 @@ enum MainMsg {
     Tick,
     Key(crossterm::event::KeyEvent),
     Scroll(bool),
+    Click(u16, u16),
     Ingest(Ingest),
 }
 
@@ -181,6 +189,7 @@ impl App {
             cfg,
             pids: HashMap::new(),
             paused: HashSet::new(),
+            dive_rects: std::cell::RefCell::new(None),
             tailers: HashMap::new(),
             pending: HashMap::new(),
             first_prompt: HashMap::new(),
@@ -224,6 +233,14 @@ impl App {
                             let up = match m.kind {
                                 crossterm::event::MouseEventKind::ScrollUp => true,
                                 crossterm::event::MouseEventKind::ScrollDown => false,
+                                crossterm::event::MouseEventKind::Down(
+                                    crossterm::event::MouseButton::Left,
+                                ) => {
+                                    if tx.send(MainMsg::Click(m.column, m.row)).is_err() {
+                                        break;
+                                    }
+                                    continue;
+                                }
                                 _ => continue,
                             };
                             if tx.send(MainMsg::Scroll(up)).is_err() {
@@ -333,13 +350,7 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
                             }
                             None => (false, 0),
                         };
-                        let lane_colors: Vec<ratatui::style::Color> = self
-                            .cfg
-                            .lane_colors
-                            .iter()
-                            .map(|s| crate::ui::theme::parse_color(s))
-                            .collect();
-                        render_dive(
+                        let rects = render_dive(
                             frame,
                             area,
                             &self.ui,
@@ -356,8 +367,8 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
                             turn_secs,
                             self.ui.dive.expand_details,
                             &palette(),
-                            &lane_colors,
                         );
+                        self.dive_rects.replace(Some(rects));
                     }
                     _ => {
                         render_home(frame, area, &view, &self.ui, &palette());
@@ -400,6 +411,7 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
                 }
                 Ok(MainMsg::Tick) => {}
                 Ok(MainMsg::Scroll(up)) => self.handle_scroll(up),
+                Ok(MainMsg::Click(x, y)) => self.handle_click(x, y),
                 Ok(MainMsg::Ingest(ingest)) => self.handle_ingest(ingest),
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
@@ -501,6 +513,25 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
             } else if !ctx.rows.is_empty() {
                 self.ui.home.cursor = (self.ui.home.cursor + 3).min(ctx.rows.len() - 1);
             }
+        }
+    }
+
+    fn handle_click(&mut self, x: u16, y: u16) {
+        if self.ui.screen != Screen::Dive {
+            return;
+        }
+        let Some((lanes, stream, composer)) = *self.dive_rects.borrow() else {
+            return;
+        };
+        let hit = |r: ratatui::layout::Rect| {
+            r.x <= x && x < r.x + r.width && r.y <= y && y < r.y + r.height
+        };
+        if hit(composer) {
+            self.ui.dive.focus = DiveFocus::Composer;
+        } else if hit(lanes) {
+            self.ui.dive.focus = DiveFocus::Lanes;
+        } else if hit(stream) {
+            self.ui.dive.focus = DiveFocus::Stream;
         }
     }
 
@@ -1112,6 +1143,7 @@ mod tests {
             },
             pids: HashMap::new(),
             paused: HashSet::new(),
+            dive_rects: std::cell::RefCell::new(None),
             tailers: HashMap::new(),
             pending: HashMap::new(),
             first_prompt: HashMap::new(),

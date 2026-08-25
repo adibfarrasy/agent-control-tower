@@ -57,6 +57,86 @@ enum MainMsg {
     Ingest(Ingest),
 }
 
+#[derive(Debug)]
+struct PermissionCard {
+    id: String,
+    action: String,
+    tool: Option<String>,
+}
+
+#[derive(Debug)]
+enum Grant {
+    Mode(String),
+    Tools(Vec<String>),
+}
+
+/// Map a permission tool name to an allowed-tools pattern (tool-level broad
+/// allow; the pattern is prepended to follow-up runs so a retry passes).
+fn pattern_for_tool(tool: &str) -> Option<String> {
+    match tool {
+        "Bash" => Some("Bash(*)".into()),
+        "Read" => Some("Read".into()),
+        "Write" => Some("Write".into()),
+        "Edit" => Some("Edit".into()),
+        _ => None,
+    }
+}
+
+fn is_affirmative(prompt: &str) -> bool {
+    let p = prompt.trim().to_lowercase();
+    let p = p.trim_end_matches(['.', '!', '?']);
+    matches!(
+        p,
+        "yes"
+            | "y"
+            | "yeah"
+            | "yep"
+            | "sure"
+            | "ok"
+            | "okay"
+            | "fine"
+            | "go ahead"
+            | "approve"
+            | "grant it"
+            | "yes grant it"
+    )
+}
+
+fn is_negative(prompt: &str) -> bool {
+    let p = prompt.trim().to_lowercase();
+    let p = p.trim_end_matches(['.', '!', '?']);
+    matches!(
+        p,
+        "no" | "n"
+            | "nah"
+            | "nope"
+            | "deny"
+            | "denied"
+            | "don't"
+            | "no thanks"
+            | "proceed without it"
+    )
+}
+
+/// Parse a permission grant directive from a reply, e.g. "grant bash",
+/// "grant read", "grant write", or "grant all".
+fn parse_grant(prompt: &str) -> Option<Grant> {
+    let lower = prompt.trim().to_lowercase();
+    let rest = lower.strip_prefix("grant ")?;
+    let target = rest.trim().trim_end_matches(['.', '!', '?']);
+    match target {
+        "all" | "everything" | "bypass" | "bypass permissions" => {
+            Some(Grant::Mode("bypassPermissions".into()))
+        }
+        "bash" | "bash permission" | "bash commands" => Some(Grant::Tools(vec!["Bash(*)".into()])),
+        "read" | "read access" | "reads" => Some(Grant::Tools(vec!["Read".into()])),
+        "write" | "edit" | "writes" | "edits" => {
+            Some(Grant::Tools(vec!["Edit".into(), "Write".into()]))
+        }
+        _ => None,
+    }
+}
+
 impl App {
     pub fn new(
         cfg: Config,
@@ -240,6 +320,7 @@ impl App {
                             &stream,
                             working,
                             turn_secs,
+                            self.ui.dive.expand_details,
                             &palette(),
                         );
                     }
@@ -412,6 +493,7 @@ impl App {
                     &stream_lines(self.store.all(), sid),
                     &crate::ui::theme::palette(),
                     content_w,
+                    self.ui.dive.expand_details,
                 )
                 .len();
                 let lanes_count = snap.subagents.get(sid).map(|s| s.len()).unwrap_or(0);
@@ -512,6 +594,84 @@ impl App {
 
     fn is_mock(&self) -> bool {
         self.provider.display_name() == "mock"
+    }
+
+    fn open_permission(&self, session: &SessionId) -> Option<PermissionCard> {
+        self.store.all().iter().find_map(|st| match &st.event {
+            Event::Permission {
+                session: s,
+                id,
+                action,
+                tool,
+                ..
+            } if s == session => {
+                let resolved = self.store.all().iter().any(|r| {
+                    matches!(&r.event, Event::Resolution { permission, .. } if permission == id)
+                });
+                if resolved {
+                    None
+                } else {
+                    Some(PermissionCard {
+                        id: id.clone(),
+                        action: action.clone(),
+                        tool: tool.clone(),
+                    })
+                }
+            }
+            _ => None,
+        })
+    }
+
+    fn resolve_permission(
+        &mut self,
+        session: &SessionId,
+        id: &str,
+        outcome: ResolutionOutcome,
+    ) -> io::Result<()> {
+        self.store.append(Event::Resolution {
+            session: session.clone(),
+            permission: id.to_string(),
+            outcome,
+            ts: now_ms(),
+        })?;
+        Ok(())
+    }
+
+    fn apply_grant(&mut self, granted: Grant) {
+        match granted {
+            Grant::Mode(mode) => {
+                self.cfg.permission_mode = mode.clone();
+                self.provider.set_permission_mode(mode.clone());
+                self.ui.toast = Some(format!("permission mode → {mode}"));
+            }
+            Grant::Tools(tools) => {
+                for t in &tools {
+                    if !self.cfg.allowed_tools.contains(t) {
+                        self.cfg.allowed_tools.push(t.clone());
+                    }
+                }
+                self.provider
+                    .set_allowed_tools(self.cfg.allowed_tools.clone());
+                self.ui.toast = Some(format!("granted {}", tools.join(", ")));
+            }
+        }
+        self.persist_permissions();
+    }
+
+    fn persist_permissions(&self) {
+        let path = crate::handoff::config_path();
+        if let Some(parent) = path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        let json = serde_json::json!({
+            "claude_binary": self.cfg.claude_binary,
+            "base_dir": self.cfg.base_dir,
+            "permission_mode": self.cfg.permission_mode,
+            "allowed_tools": self.cfg.allowed_tools,
+        });
+        if let Ok(text) = serde_json::to_string_pretty(&json) {
+            let _ = std::fs::write(&path, text);
+        }
     }
 
     fn resolve_open_permissions(&mut self, session: &SessionId) -> io::Result<()> {
@@ -645,6 +805,7 @@ impl App {
                     &stream_lines(self.store.all(), &session),
                     &crate::ui::theme::palette(),
                     content_w,
+                    self.ui.dive.expand_details,
                 );
                 let (lo, hi) = (start.min(end), start.max(end));
                 let text: String = rows
@@ -769,7 +930,39 @@ impl App {
                     text: prompt.clone(),
                     ts: now_ms(),
                 })?;
-                self.resolve_open_permissions(&session)?;
+                // A terse "yes"/"no" reply answers the open permission card;
+                // "grant <tool>" / "grant all" grant permissions at runtime
+                // (and persist to the config file) without restarting.
+                let answered = match self.open_permission(&session) {
+                    Some(perm) => {
+                        let tool_pat = perm.tool.as_deref().and_then(pattern_for_tool);
+                        if is_affirmative(&prompt) {
+                            if let Some(pat) = tool_pat {
+                                self.apply_grant(Grant::Tools(vec![pat]));
+                            }
+                            self.resolve_permission(
+                                &session,
+                                &perm.id,
+                                ResolutionOutcome::Approved,
+                            )?;
+                            self.ui.toast = Some(format!("approved: {}", perm.action));
+                            true
+                        } else if is_negative(&prompt) {
+                            self.resolve_permission(&session, &perm.id, ResolutionOutcome::Denied)?;
+                            self.ui.toast = Some(format!("denied: {}", perm.action));
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    None => false,
+                };
+                if !answered {
+                    self.resolve_open_permissions(&session)?;
+                    if let Some(granted) = parse_grant(&prompt) {
+                        self.apply_grant(granted);
+                    }
+                }
                 if self.is_mock() {
                     self.store.append(Event::Agent {
                         session: session.clone(),
@@ -881,6 +1074,7 @@ mod tests {
                 session: "s4".into(),
                 id: "p9".into(),
                 action: "second question".into(),
+                tool: None,
                 risk: crate::model::event::Risk::Low,
                 ts: now_ms(),
             })

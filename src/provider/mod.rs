@@ -57,6 +57,8 @@ pub trait Provider: Send {
     ) -> Result<SessionHandle, ProviderError>;
     fn kill(&mut self, session_id: &SessionId) -> Result<(), ProviderError>;
     fn display_name(&self) -> &'static str;
+    fn set_allowed_tools(&mut self, _tools: Vec<String>) {}
+    fn set_permission_mode(&mut self, _mode: String) {}
 }
 
 #[derive(Debug)]

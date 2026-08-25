@@ -204,6 +204,7 @@ pub fn render_dive(
     stream: &[StreamLine],
     working: bool,
     turn_secs: u64,
+    expand_details: bool,
     pal: &Palette,
 ) {
     let pending_lines = if ui.dive_pending.is_some() { 3 } else { 0 };
@@ -282,7 +283,7 @@ pub fn render_dive(
     let content_w = content_area.width.max(1) as usize;
     // Pre-wrap into concrete rows so the viewport, scrollbar, and bottom anchor
     // are exact.
-    let wrapped = super::stream::wrapped_lines(stream, pal, content_w);
+    let wrapped = super::stream::wrapped_lines(stream, pal, content_w, expand_details);
     let total_rows = wrapped.len();
     let max_lines = stream_area.height.saturating_sub(2) as usize;
     let max_start = total_rows.saturating_sub(max_lines);
@@ -477,6 +478,7 @@ mod tests {
                     &[],
                     true,
                     3,
+                    false,
                     &super::super::theme::palette(),
                 );
             })
@@ -500,12 +502,40 @@ mod tests {
             text: "one two three four five six seven eight nine ten".into(),
             tone: super::super::stream::StreamTone::Agent,
         };
-        let lines = super::super::stream::wrapped_lines(&[s], &pal, 10);
+        let lines = super::super::stream::wrapped_lines(&[s], &pal, 10, false);
         assert!(lines.len() >= 3);
         for l in &lines {
             let cells: usize = l.spans.iter().map(|x| x.content.chars().count()).sum();
             assert!(cells <= 10, "row exceeds width: {cells}");
         }
+    }
+
+    #[test]
+    fn long_tool_detail_collapses_and_expands() {
+        let pal = super::super::theme::palette();
+        let text = (0..20)
+            .map(|i| format!("content line {i}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let s = super::super::stream::StreamLine {
+            text,
+            tone: super::super::stream::StreamTone::Tool,
+        };
+        let collapsed = super::super::stream::wrapped_lines(&[s.clone()], &pal, 100, false);
+        assert_eq!(collapsed.len(), 11, "10 lines + expand marker");
+        let joined: String = collapsed
+            .iter()
+            .map(|l| {
+                l.spans
+                    .iter()
+                    .map(|x| x.content.as_ref())
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(joined.contains("+10 more lines"), "got {joined}");
+        let expanded = super::super::stream::wrapped_lines(&[s], &pal, 100, true);
+        assert_eq!(expanded.len(), 20);
     }
 
     #[test]
@@ -536,6 +566,7 @@ mod tests {
                     &stream,
                     false,
                     0,
+                    false,
                     &super::super::theme::palette(),
                 );
             })

@@ -166,6 +166,14 @@ impl Provider for ClaudeProvider {
     fn display_name(&self) -> &'static str {
         "claude"
     }
+
+    fn set_allowed_tools(&mut self, tools: Vec<String>) {
+        self.allowed_tools = tools;
+    }
+
+    fn set_permission_mode(&mut self, mode: String) {
+        self.permission_mode = mode;
+    }
 }
 
 #[cfg(test)]

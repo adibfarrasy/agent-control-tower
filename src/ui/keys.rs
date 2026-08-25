@@ -50,6 +50,7 @@ pub struct DiveState {
     pub stream_scroll: usize,
     pub stream_follow: bool,
     pub visual: Option<usize>,
+    pub expand_details: bool,
 }
 
 impl Default for DiveState {
@@ -62,6 +63,7 @@ impl Default for DiveState {
             stream_scroll: 0,
             stream_follow: true,
             visual: None,
+            expand_details: false,
         }
     }
 }
@@ -727,6 +729,10 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 Some(sid) => Effect::CopyTranscript(sid.clone()),
                 None => Effect::None,
             },
+            Key::Char('e') => {
+                ui.dive.expand_details = !ui.dive.expand_details;
+                Effect::None
+            }
             Key::Char('?') => {
                 ui.screen = Screen::Help;
                 Effect::None

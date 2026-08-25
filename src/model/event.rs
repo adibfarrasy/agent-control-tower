@@ -38,6 +38,7 @@ pub enum SubagentState {
 pub enum ResolutionOutcome {
     Approved,
     Instructed,
+    Denied,
     Snoozed,
 }
 
@@ -77,6 +78,7 @@ pub enum Event {
         session: SessionId,
         id: String,
         action: String,
+        tool: Option<String>,
         risk: Risk,
         ts: Timestamp,
     },

@@ -92,6 +92,7 @@ fn seed_busy(store: &mut Store, now: Timestamp, hour: Timestamp) -> std::io::Res
         session: "s2".into(),
         id: "p1".into(),
         action: "Run psql -c 'DROP TABLE old;'".into(),
+        tool: Some("Bash".into()),
         risk: Risk::High,
         ts: now - 60_000,
     })?;

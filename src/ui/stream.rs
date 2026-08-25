@@ -91,8 +91,11 @@ pub fn stream_lines(events: &[StoredEvent], session: &SessionId) -> Vec<StreamLi
                 text: format!("failed: {}", sanitize(summary)),
                 tone: StreamTone::Failed,
             },
-            Event::Permission { action, .. } => StreamLine {
-                text: format!("⚠ needs review: {}", sanitize(action)),
+            Event::Permission { action, tool, .. } => StreamLine {
+                text: match tool {
+                    Some(t) => format!("⚠ needs review: [{t}] {}", sanitize(action)),
+                    None => format!("⚠ needs review: {}", sanitize(action)),
+                },
                 tone: StreamTone::Review,
             },
             Event::Resolution { outcome, .. } => StreamLine {
@@ -153,12 +156,28 @@ pub fn line_for(line: &StreamLine, pal: &Palette) -> Vec<Line<'static>> {
 
 /// Pre-wrap the stream into concrete rows at `width` cells using word wrapping
 /// (matching what ratatui's Paragraph does), so the row count and scrollbar are
-/// exact and the bottom anchor shows the newest message in full.
-pub fn wrapped_lines(stream: &[StreamLine], pal: &Palette, width: usize) -> Vec<Line<'static>> {
+/// exact and the bottom anchor shows the newest message in full. Long tool
+/// details (Bash/Write) collapse to 10 lines with an expand marker unless
+/// `expand_details` is set.
+pub fn wrapped_lines(
+    stream: &[StreamLine],
+    pal: &Palette,
+    width: usize,
+    expand_details: bool,
+) -> Vec<Line<'static>> {
     let width = width.max(1);
     let mut out = Vec::new();
     for sl in stream {
-        for line in line_for(sl, pal) {
+        let mut logical = line_for(sl, pal);
+        if sl.tone == StreamTone::Tool && logical.len() > 10 && !expand_details {
+            let total = logical.len();
+            logical.truncate(10);
+            logical.push(Line::styled(
+                format!("… (+{} more lines)", total - 10),
+                Style::default().fg(pal.dim),
+            ));
+        }
+        for line in logical {
             let style = line.style;
             let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
             if text.trim().is_empty() {

@@ -199,6 +199,7 @@ pub fn parse_line(
                                     session: String::new(),
                                     id: format!("perm-{now}"),
                                     action: question,
+                                    tool: None,
                                     risk: Risk::Low,
                                     ts: now,
                                 });
@@ -285,6 +286,7 @@ pub fn parse_line(
                 session: String::new(),
                 id: format!("perm-{now}"),
                 action,
+                tool: tool_name.clone(),
                 risk: risk_for_tool(tool_name.as_deref()),
                 ts: now,
             }]))

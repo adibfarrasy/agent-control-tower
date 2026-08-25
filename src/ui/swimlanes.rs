@@ -294,11 +294,20 @@ pub fn render_dive(
     } else {
         ui.dive.stream_scroll.min(max_start)
     };
-    let start_row = max_start.saturating_sub(s);
     let cursor = if ui.dive.stream_follow {
         last
     } else {
         last.saturating_sub(s)
+    };
+    // While selecting, keep the anchor (newest side) visible at the bottom so
+    // the selection reads as growing up from the end of the chat; normal
+    // scrolling uses the offset-from-bottom window.
+    let start_row = match ui.dive.visual {
+        Some(anchor) => {
+            let lo = anchor.min(cursor);
+            if lo >= max_start { max_start } else { lo }
+        }
+        None => max_start.saturating_sub(s),
     };
     // Visual selection range (absolute rows), for highlighting.
     let selection = ui.dive.visual.map(|anchor| {

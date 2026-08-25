@@ -743,6 +743,12 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                     // Cancel visual selection first; a second Esc leaves the dive.
                     ui.dive.visual = None;
                     Effect::None
+                } else if ui.dive.branch.is_some() {
+                    // Exit the subagent branch view next; a final Esc leaves.
+                    ui.dive.branch = None;
+                    ui.dive.stream_follow = true;
+                    ui.dive.stream_scroll = 0;
+                    Effect::None
                 } else {
                     ui.screen = Screen::Home;
                     ui.home.focus = HomeFocus::List;

@@ -33,11 +33,28 @@ fn sanitize(text: &str) -> String {
     text.replace("[tower:waiting]", "").trim().to_string()
 }
 
-pub fn stream_lines(events: &[StoredEvent], session: &SessionId) -> Vec<StreamLine> {
+pub fn stream_lines(
+    events: &[StoredEvent],
+    session: &SessionId,
+    branch: Option<&str>,
+) -> Vec<StreamLine> {
     let mut out = Vec::new();
     for stored in events {
         if stored.event.session() != *session {
             continue;
+        }
+        if let Some(b) = branch {
+            let keep = match &stored.event {
+                Event::Agent {
+                    subagent: Some(s), ..
+                } => s == b,
+                Event::SubagentStart { subagent, .. } => subagent == b,
+                Event::SubagentEnd { subagent, .. } => subagent == b,
+                _ => false,
+            };
+            if !keep {
+                continue;
+            }
         }
         let line = match &stored.event {
             Event::SessionCreated { dir, .. } => StreamLine {
@@ -259,7 +276,7 @@ mod tests {
                 },
             ),
         ];
-        let lines = stream_lines(&events, &"s1".into());
+        let lines = stream_lines(&events, &"s1".into(), None);
         assert_eq!(lines.len(), 4);
         assert!(matches!(lines[0].tone, StreamTone::Meta));
         assert!(matches!(lines[1].tone, StreamTone::Prompt));
@@ -287,7 +304,7 @@ mod tests {
                 },
             ),
         ];
-        let lines = stream_lines(&events, &"s1".into());
+        let lines = stream_lines(&events, &"s1".into(), None);
         assert_eq!(lines.len(), 1);
     }
 

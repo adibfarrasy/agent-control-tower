@@ -323,7 +323,11 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
                         let (lane_rows, lane_start, lane_end) =
                             lanes(&spans, main_start, main_end, lane_now, lane_w);
                         let stream = match &self.ui.dive_session {
-                            Some(sid) => stream_lines(self.store.all(), sid),
+                            Some(sid) => stream_lines(
+                                self.store.all(),
+                                sid,
+                                self.ui.dive.branch.as_deref(),
+                            ),
                             None => Vec::new(),
                         };
                         let (working, turn_secs) = match &self.ui.dive_session {
@@ -521,6 +525,7 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
             return;
         }
         let Some((lanes, stream, composer)) = *self.dive_rects.borrow() else {
+            self.ui.toast = Some(format!("click {x},{y} (no rects)"));
             return;
         };
         let hit = |r: ratatui::layout::Rect| {
@@ -528,10 +533,15 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
         };
         if hit(composer) {
             self.ui.dive.focus = DiveFocus::Composer;
+            self.ui.toast = Some(format!("click {x},{y} → composer"));
         } else if hit(lanes) {
             self.ui.dive.focus = DiveFocus::Lanes;
+            self.ui.toast = Some(format!("click {x},{y} → lanes {lanes:?}"));
         } else if hit(stream) {
             self.ui.dive.focus = DiveFocus::Stream;
+            self.ui.toast = Some(format!("click {x},{y} → stream"));
+        } else {
+            self.ui.toast = Some(format!("click {x},{y} (no hit)"));
         }
     }
 
@@ -556,7 +566,7 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
             Some(sid) => {
                 let content_w = self.last_width.saturating_sub(3).max(1) as usize;
                 let rows = crate::ui::stream::wrapped_lines(
-                    &stream_lines(self.store.all(), sid),
+                    &stream_lines(self.store.all(), sid, self.ui.dive.branch.as_deref()),
                     &crate::ui::theme::palette(),
                     content_w,
                     self.ui.dive.expand_details,
@@ -885,11 +895,19 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
                 }
             }
             Effect::CopyTranscript(s) => {
-                let text: String = stream_lines(self.store.all(), &s)
-                    .iter()
-                    .map(|l| l.text.clone())
-                    .collect::<Vec<_>>()
-                    .join("\n");
+                let text: String = stream_lines(
+                    self.store.all(),
+                    &s,
+                    if s == *self.ui.dive_session.as_ref().unwrap_or(&String::new()) {
+                        self.ui.dive.branch.as_deref()
+                    } else {
+                        None
+                    },
+                )
+                .iter()
+                .map(|l| l.text.clone())
+                .collect::<Vec<_>>()
+                .join("\n");
                 let copied = copy_to_clipboard(&text);
                 self.ui.toast = Some(if copied {
                     format!("copied {} chars", text.chars().count())
@@ -904,7 +922,7 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
             } => {
                 let content_w = self.last_width.saturating_sub(3).max(1) as usize;
                 let rows = crate::ui::stream::wrapped_lines(
-                    &stream_lines(self.store.all(), &session),
+                    &stream_lines(self.store.all(), &session, self.ui.dive.branch.as_deref()),
                     &crate::ui::theme::palette(),
                     content_w,
                     self.ui.dive.expand_details,

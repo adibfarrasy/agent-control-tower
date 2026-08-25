@@ -373,7 +373,10 @@ pub fn render_dive(
     }
 
     let block = Block::bordered()
-        .title("stream")
+        .title(match &ui.dive.branch {
+            Some(b) => format!("stream · subagent {b} · Esc to exit"),
+            None => "stream".to_string(),
+        })
         .border_style(Style::default().fg(pal.border));
     let inner = block.inner(stream_area);
     let [content_area, sb_area] =

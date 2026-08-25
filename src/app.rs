@@ -86,26 +86,17 @@ fn pattern_for_tool(tool: &str) -> Option<String> {
 /// reported (most cards come from the agent's own question).
 fn patterns_from_action(action: &str) -> Vec<String> {
     let a = action.to_lowercase();
-    let mut out = Vec::new();
-    if a.contains("bash")
-        || a.contains("run ")
-        || a.contains("execut")
-        || a.contains("command")
-        || a.contains("git")
-        || a.contains("commit")
-        || a.contains("stage")
-    {
-        out.push("Bash(*)".into());
-    }
-    if a.contains("read") || a.contains("open ") || a.contains("template") || a.contains("inspect")
-    {
-        out.push("Read".into());
-    }
     if a.contains("write") || a.contains("edit") || a.contains("create") || a.contains("append") {
-        out.push("Edit".into());
-        out.push("Write".into());
+        vec!["Edit".into(), "Write".into()]
+    } else if a.contains("read")
+        || a.contains("open ")
+        || a.contains("template")
+        || a.contains("inspect")
+    {
+        vec!["Read".into()]
+    } else {
+        vec!["Bash(*)".into()]
     }
-    out
 }
 
 fn is_affirmative(prompt: &str) -> bool {

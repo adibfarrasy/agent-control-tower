@@ -826,22 +826,30 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
                         format!("paused {s} (mock)")
                     });
                 } else {
-                    let sig = if paused { "CONT" } else { "STOP" };
-                    let mut ok = true;
-                    if let Some(pid) = self.pids.get(&s) {
-                        let out = std::process::Command::new("kill")
+                    let live = self
+                        .pids
+                        .get(&s)
+                        .map(|p| crate::provider::pid_alive(*p))
+                        .unwrap_or(false);
+                    if !live {
+                        self.ui.toast = Some("no live process to pause".into());
+                    } else {
+                        let pid = self.pids[&s];
+                        let sig = if paused { "CONT" } else { "STOP" };
+                        let status = std::process::Command::new("kill")
                             .arg(format!("-{sig}"))
                             .arg(pid.to_string())
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
                             .status();
-                        ok = out.is_ok() && out.unwrap().success();
-                    }
-                    if ok {
-                        if !paused {
-                            self.paused.insert(s);
+                        if status.map(|s| s.success()).unwrap_or(false) {
+                            if !paused {
+                                self.paused.insert(s);
+                            }
+                            self.ui.toast = Some(if paused { "resumed" } else { "paused" }.into());
+                        } else {
+                            self.ui.toast = Some("no live process to pause".into());
                         }
-                        self.ui.toast = Some(if paused { "resumed" } else { "paused" }.into());
-                    } else {
-                        self.ui.toast = Some("no live process to pause".into());
                     }
                 }
             }

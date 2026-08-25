@@ -87,7 +87,14 @@ fn pattern_for_tool(tool: &str) -> Option<String> {
 fn patterns_from_action(action: &str) -> Vec<String> {
     let a = action.to_lowercase();
     let mut out = Vec::new();
-    if a.contains("bash") || a.contains("run ") || a.contains("execut") || a.contains("command") {
+    if a.contains("bash")
+        || a.contains("run ")
+        || a.contains("execut")
+        || a.contains("command")
+        || a.contains("git")
+        || a.contains("commit")
+        || a.contains("stage")
+    {
         out.push("Bash(*)".into());
     }
     if a.contains("read") || a.contains("open ") || a.contains("template") || a.contains("inspect")
@@ -1154,5 +1161,17 @@ mod tests {
         assert_eq!(a.ui.dive_session.as_deref(), Some("real-id"));
         assert_eq!(a.ui.dive_pending, None);
         assert_eq!(a.spawn_dive_file, None);
+    }
+
+    #[test]
+    fn git_commit_approval_grants_bash() {
+        let pats = patterns_from_action("Approve the pending `git add` + `git commit` tool call?");
+        assert!(pats.iter().any(|p| p == "Bash(*)"), "got {pats:?}");
+    }
+
+    #[test]
+    fn read_approval_grants_read() {
+        let pats = patterns_from_action("Approve reading implementer-prompt.md outside the repo?");
+        assert!(pats.iter().any(|p| p == "Read"), "got {pats:?}");
     }
 }

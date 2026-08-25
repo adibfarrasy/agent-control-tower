@@ -99,6 +99,18 @@ pub fn stream_lines(events: &[StoredEvent], session: &SessionId) -> Vec<StreamLi
                 text: format!("decision: {outcome:?}"),
                 tone: StreamTone::Meta,
             },
+            Event::SessionRenamed { name, .. } => StreamLine {
+                text: format!("renamed: {name}"),
+                tone: StreamTone::Meta,
+            },
+            Event::Bookmark { .. } | Event::Unbookmark { .. } => StreamLine {
+                text: "bookmark changed".into(),
+                tone: StreamTone::Meta,
+            },
+            Event::SessionArchived { .. } | Event::SessionUnarchived { .. } => StreamLine {
+                text: "archived".into(),
+                tone: StreamTone::Meta,
+            },
             Event::Result { text, .. } => StreamLine {
                 text: format!("✓ {}", sanitize(text)),
                 tone: StreamTone::Result,

@@ -99,7 +99,20 @@ fn tool_detail(name: &str, input: Option<&Value>) -> Option<String> {
                 Some(format!("{path}\n{content}"))
             }
         }
-        "Read" | "Grep" | "Glob" | "LS" => input
+        "Read" => {
+            let fp = input
+                .get("file_path")
+                .and_then(|v| v.as_str())
+                .or_else(|| input.get("path").and_then(|v| v.as_str()));
+            let offset = input.get("offset").and_then(|v| v.as_u64());
+            let limit = input.get("limit").and_then(|v| v.as_u64());
+            match (fp, offset, limit) {
+                (Some(p), Some(o), Some(l)) => Some(format!("{p} (lines {}–{})", o, o + l)),
+                (Some(p), _, _) => Some(p.to_string()),
+                (None, _, _) => None,
+            }
+        }
+        "Grep" | "Glob" | "LS" => input
             .get("path")
             .and_then(|v| v.as_str())
             .map(|s| s.to_string()),
@@ -231,14 +244,17 @@ pub fn parse_line(
                             let id = as_str(block.get("id"))
                                 .ok_or_else(|| ParseError::Missing("tool_use id".to_string()))?;
                             if name == "Agent" || name == "Task" {
+                                let desc =
+                                    as_str(block.get("input").and_then(|i| i.get("description")));
                                 let sub_type =
-                                    as_str(block.get("input").and_then(|i| i.get("subagent_type")))
-                                        .unwrap_or_else(|| name.to_string());
+                                    as_str(block.get("input").and_then(|i| i.get("subagent_type")));
+                                let agent_type =
+                                    desc.or(sub_type).unwrap_or_else(|| name.to_string());
                                 events.push(Event::SubagentStart {
                                     session: String::new(),
                                     subagent: id,
                                     parent: parent_id.clone(),
-                                    agent_type: sub_type,
+                                    agent_type,
                                     ts: now,
                                 });
                             } else {

@@ -252,7 +252,19 @@ pub fn render_dive(
         let indent = "  ".repeat(lane.depth);
         let selected = ui.dive.focus == DiveFocus::Lanes && ui.dive.lanes_sel == i;
         let arrow = if selected { "▸" } else { " " };
-        let mut label = format!("{indent}{arrow} {}", lane.agent_type);
+        // Truncate long subagent names (task descriptions) to the label column.
+        let mut name = lane.agent_type.clone();
+        let name_max = name_w.saturating_sub(2 + lane.depth * 2);
+        if name.chars().count() > name_max {
+            name = format!(
+                "{}{}",
+                name.chars()
+                    .take(name_max.saturating_sub(1))
+                    .collect::<String>(),
+                "…"
+            );
+        }
+        let mut label = format!("{indent}{arrow} {name}");
         while label.chars().count() < label_w {
             label.push(' ');
         }

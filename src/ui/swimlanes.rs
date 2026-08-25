@@ -251,9 +251,24 @@ pub fn render_dive(
             label.push(' ');
         }
         let mut line = format!("{label}{pad}{bar}", pad = " ".repeat(gap), bar = lane.bar);
+        // Reserve right padding: keep the status suffix within the block so it
+        // never clips at the border.
+        let inner_w = area.width.saturating_sub(2) as usize;
+        let remaining = inner_w.saturating_sub(line.chars().count());
+        let avail = remaining.saturating_sub(2);
         if let Some(summary) = &lane.summary {
-            line.push_str(&format!("  {summary}"));
-        } else {
+            if avail > 0 {
+                let mut s = summary.clone();
+                if s.chars().count() > avail {
+                    s = format!(
+                        "{}{}",
+                        s.chars().take(avail.saturating_sub(1)).collect::<String>(),
+                        "…"
+                    );
+                }
+                line.push_str(&format!("  {s}"));
+            }
+        } else if avail >= 9 {
             line.push_str("  (running)");
         }
         let style = if selected {

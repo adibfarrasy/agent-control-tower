@@ -122,7 +122,6 @@ fn tool_detail(name: &str, input: Option<&Value>) -> Option<String> {
 }
 
 fn strip_waiting_marker(text: &str) -> Option<String> {
-    let idx = text.find(WAITING_MARKER)?;
     // Prefer the question after the marker; fall back to the whole text
     // minus the marker.
     let after = text[idx + WAITING_MARKER.len()..].trim();

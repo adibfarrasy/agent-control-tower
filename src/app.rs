@@ -331,6 +331,12 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
                             }
                             None => (false, 0),
                         };
+                        let lane_colors: Vec<ratatui::style::Color> = self
+                            .cfg
+                            .lane_colors
+                            .iter()
+                            .map(|s| crate::ui::theme::parse_color(s))
+                            .collect();
                         render_dive(
                             frame,
                             area,
@@ -344,6 +350,7 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
                             turn_secs,
                             self.ui.dive.expand_details,
                             &palette(),
+                            &lane_colors,
                         );
                     }
                     _ => {

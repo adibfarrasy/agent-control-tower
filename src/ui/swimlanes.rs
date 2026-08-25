@@ -2,7 +2,7 @@
 
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
-use ratatui::style::{Modifier, Style};
+use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use ratatui::widgets::{Block, Paragraph, Scrollbar, ScrollbarOrientation, ScrollbarState, Wrap};
 
@@ -199,67 +199,19 @@ fn lane_style(running: bool, state: SubagentState, pal: &Palette) -> Style {
 
 const SPINNER: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
 
-/// Shorten a long subagent name (task description) into a compact label:
-/// "Implement Task 1: crate scaffold" → "agent_task1". Falls back to a slug of
-/// the first few words when no task tag is present.
-fn summarize_label(desc: &str) -> String {
-    let lower = desc.to_lowercase();
-    if let Some((_, after)) = lower.split_once("task") {
-        let digits: String = after
-            .chars()
-            .skip_while(|c| !c.is_ascii_digit())
-            .take_while(|c| c.is_ascii_digit())
-            .collect();
-        if !digits.is_empty() {
-            return format!("agent_task{digits}");
-        }
-    }
-    let words: Vec<&str> = lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty() && !is_stopword(w))
-        .collect();
-    let budget = 15;
-    let mut slug = String::new();
-    for w in words {
-        let room = budget - slug.chars().count() - if slug.is_empty() { 0 } else { 1 };
-        if room <= 0 {
-            break;
-        }
-        let piece: String = w.chars().take(room).collect();
-        if !slug.is_empty() {
-            slug.push('_');
-        }
-        slug.push_str(&piece);
-    }
-    if slug.is_empty() {
-        "agent".to_string()
-    } else {
-        slug
-    }
-}
+/// Max height (rows) of the lanes block; the lanes scroll inside this window.
+pub const LANES_MAX_H: u16 = 6;
+/// Number of lane rows visible inside the window (minus the time axis).
+pub const LANES_VISIBLE_ROWS: usize = LANES_MAX_H as usize - 1;
 
-fn is_stopword(w: &str) -> bool {
-    matches!(
-        w,
-        "the"
-            | "a"
-            | "an"
-            | "to"
-            | "for"
-            | "of"
-            | "and"
-            | "in"
-            | "on"
-            | "with"
-            | "into"
-            | "from"
-            | "by"
-            | "at"
-            | "as"
-            | "this"
-            | "do"
-            | "does"
-    )
+/// Lane label for an agent: the agent-provided name (verb noun, ≤15 chars),
+/// truncated with an ellipsis as a safety net for non-compliant names.
+fn render_lane_label(name: &str) -> String {
+    if name.chars().count() > 15 {
+        format!("{}{}", name.chars().take(14).collect::<String>(), "…")
+    } else {
+        name.to_string()
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -276,10 +228,14 @@ pub fn render_dive(
     turn_secs: u64,
     expand_details: bool,
     pal: &Palette,
+    lane_colors: &[Color],
 ) {
+    // The lanes block caps at LANES_MAX_H rows (time axis + pending + lanes)
+    // and scrolls within that window like the stream.
     let pending_lines = if ui.dive_pending.is_some() { 3 } else { 0 };
+    let content_h = (1 + pending_lines + lanes_rows.len()).min(LANES_MAX_H as usize);
     let [lanes_area, stream_area, composer_area] = Layout::vertical([
-        Constraint::Length(2 + 1 + lanes_rows.len() as u16 + pending_lines),
+        Constraint::Length(2 + content_h as u16),
         Constraint::Fill(1),
         Constraint::Length(4),
     ])
@@ -311,39 +267,75 @@ pub fn render_dive(
             );
         }
     }
+    let mut sub_lane_idx = 0usize;
     for (i, lane) in lanes_rows.iter().enumerate() {
         let indent = "  ".repeat(lane.depth);
         let selected = ui.dive.focus == DiveFocus::Lanes && ui.dive.lanes_sel == i;
         let arrow = if selected { "▸" } else { " " };
-        // Summarize long subagent names (task descriptions) into a compact
-        // label; short names (main agent, subagent types) pass through.
-        let name = if lane.agent_type.chars().count() > 15 {
-            summarize_label(&lane.agent_type)
-        } else {
-            lane.agent_type.clone()
-        };
+        // Labels are the agent's responsibility (verb noun, ≤15 chars); truncate
+        // only as a safety net.
+        let name = render_lane_label(&lane.agent_type);
         let mut label = format!("{indent}{arrow} {name}");
         while label.chars().count() < label_w {
             label.push(' ');
         }
         let line = format!("{label}{pad}{bar}", pad = " ".repeat(gap), bar = lane.bar);
-        let style = if selected {
-            lane_style(lane.running, lane.state, pal).add_modifier(Modifier::BOLD)
-        } else {
+        // Subagent lanes alternate through six colors; the main lane keeps its
+        // state-based colors. Failed always reads as red.
+        let mut style = if lane.main {
             lane_style(lane.running, lane.state, pal)
+        } else if lane.state == SubagentState::Failed {
+            Style::default().fg(pal.failed)
+        } else if lane.running {
+            // Active subagent lanes share the main agent's color so in-flight
+            // work reads as one accent; only finished lanes get per-lane colors.
+            Style::default().fg(pal.running)
+        } else {
+            let color = if lane_colors.is_empty() {
+                super::theme::LANE_DEFAULT[sub_lane_idx % super::theme::LANE_DEFAULT.len()]
+            } else {
+                lane_colors[sub_lane_idx % lane_colors.len()]
+            };
+            Style::default().fg(color).add_modifier(Modifier::DIM)
         };
+        sub_lane_idx += usize::from(!lane.main);
+        if selected {
+            style = style.add_modifier(Modifier::BOLD);
+        }
         lane_lines.push(Line::raw(line).style(style));
     }
-    frame.render_widget(
-        Paragraph::new(lane_lines)
-            .block(
-                Block::bordered()
-                    .title("lanes")
-                    .border_style(Style::default().fg(pal.border)),
-            )
-            .style(Style::default().fg(pal.border)),
-        lanes_area,
+    // Scroll window over the lane rows (everything after the axis + pending).
+    let start_row = lane_lines.len().saturating_sub(lanes_rows.len());
+    let visible = content_h.saturating_sub(start_row);
+    let max_scroll = lanes_rows.len().saturating_sub(visible);
+    let scroll = ui.dive.lanes_scroll.min(max_scroll);
+    let mut shown: Vec<Line> = lane_lines[..start_row].to_vec();
+    shown.extend(
+        lane_lines
+            .iter()
+            .skip(start_row + scroll)
+            .take(visible)
+            .cloned(),
     );
+    let block = Block::bordered()
+        .title("lanes")
+        .border_style(Style::default().fg(pal.border));
+    let inner = block.inner(lanes_area);
+    let [lanes_content, lanes_sb] =
+        Layout::horizontal([Constraint::Fill(1), Constraint::Length(1)]).areas(inner);
+    frame.render_widget(block, lanes_area);
+    frame.render_widget(
+        Paragraph::new(shown).style(Style::default().fg(pal.border)),
+        lanes_content,
+    );
+    if max_scroll > 0 {
+        let mut sb = ScrollbarState::new(max_scroll + 1).position(scroll);
+        frame.render_stateful_widget(
+            Scrollbar::new(ScrollbarOrientation::VerticalRight).style(Style::default().fg(pal.dim)),
+            lanes_sb,
+            &mut sb,
+        );
+    }
 
     let block = Block::bordered()
         .title("stream")
@@ -481,18 +473,12 @@ mod tests {
     }
 
     #[test]
-    fn summarize_label_compacts_task_descriptions() {
+    fn short_names_pass_through() {
         assert_eq!(
-            super::summarize_label("Implement Task 1: crate scaffold"),
-            "agent_task1"
+            super::render_lane_label("Implement Task 1: crate scaffold"),
+            "Implement Task…"
         );
-        assert_eq!(
-            super::summarize_label("Run the test suite for Task 12"),
-            "agent_task12"
-        );
-        let slug = super::summarize_label("Refactor the authentication module");
-        assert_eq!(slug, "refactor_auth");
-        assert_eq!(super::summarize_label("short name"), "short_name");
+        assert_eq!(super::render_lane_label("main agent"), "main agent");
     }
 
     #[test]
@@ -594,6 +580,7 @@ mod tests {
                     3,
                     false,
                     &super::super::theme::palette(),
+                    &super::super::theme::LANE_DEFAULT,
                 );
             })
             .unwrap();
@@ -605,8 +592,20 @@ mod tests {
             .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
             .collect();
         let joined = rows.join("\n");
-        assert!(joined.contains("new session in /work/x"));
-        assert!(joined.contains("type your first prompt"));
+        assert!(
+            joined.contains("new session in /work/x"),
+            "missing new session in:\n{joined}"
+        );
+        assert!(
+            joined.contains("type your first prompt"),
+            "missing prompt in rows 0-5:\n{}",
+            rows[..6].join("\n")
+        );
+        assert!(
+            joined.contains("type your first prompt"),
+            "missing prompt in rows 0-5:\n{}",
+            rows[..6].join("\n")
+        );
     }
 
     #[test]
@@ -682,6 +681,7 @@ mod tests {
                     0,
                     false,
                     &super::super::theme::palette(),
+                    &super::super::theme::LANE_DEFAULT,
                 );
             })
             .unwrap();

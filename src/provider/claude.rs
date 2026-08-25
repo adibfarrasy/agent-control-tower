@@ -33,7 +33,7 @@ impl ClaudeProvider {
 }
 
 #[allow(dead_code)]
-pub const PROTOCOL: &str = "At the start of your FIRST message, output a line: [tower:title] <a concise title for this task, under 40 characters>. When you end a turn because you are waiting for the user to answer a question or make a decision, make your final message end with exactly one line: [tower:waiting] <the one-line question>. Nothing after that line. When you spawn a subagent with the Agent/Task tool, set its description to a short label of 15 characters or fewer (e.g. agent_task1, agent_tests3) — the tower displays this label for the subagent's lane.";
+pub const PROTOCOL: &str = "At the start of your FIRST message, output a line: [tower:title] <a concise title for this task, under 40 characters>. When you end a turn because you are waiting for the user to answer a question or make a decision, make your final message end with exactly one line: [tower:waiting] <the one-line question>. Nothing after that line. When you spawn a subagent with the Agent/Task tool, set its description to a short label of 15 characters or fewer in the form 'verb noun' (e.g. scaffold crate, run tests) — the tower displays this label for the subagent's lane.";
 
 #[allow(dead_code)]
 pub fn stream_argv(

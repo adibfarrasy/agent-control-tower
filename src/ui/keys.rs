@@ -587,6 +587,17 @@ pub fn scroll_stream(ui: &mut UiState, key: &Key, ctx: &Ctx) {
     ui.dive.stream_follow = new == 0;
 }
 
+/// Keep the selected lane inside the visible lanes window after the cursor
+/// moves, scrolling the window as needed.
+fn keep_lane_sel_in_view(ui: &mut UiState) {
+    let visible = super::swimlanes::LANES_VISIBLE_ROWS;
+    if ui.dive.lanes_sel < ui.dive.lanes_scroll {
+        ui.dive.lanes_scroll = ui.dive.lanes_sel;
+    } else if ui.dive.lanes_sel >= ui.dive.lanes_scroll + visible {
+        ui.dive.lanes_scroll = ui.dive.lanes_sel + 1 - visible;
+    }
+}
+
 fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
     let session = ui.dive_session.clone().or_else(|| ctx.dive_session.clone());
     if session.is_none() && ui.dive_pending.is_none() {
@@ -644,12 +655,26 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
         DiveFocus::Lanes => match key {
             Key::Up | Key::Char('k') => {
                 ui.dive.lanes_sel = ui.dive.lanes_sel.saturating_sub(1);
+                keep_lane_sel_in_view(ui);
                 Effect::None
             }
             Key::Down | Key::Char('j') => {
                 if !ctx.dive_lanes.is_empty() && ui.dive.lanes_sel + 1 < ctx.dive_lanes.len() {
                     ui.dive.lanes_sel += 1;
                 }
+                keep_lane_sel_in_view(ui);
+                Effect::None
+            }
+            Key::PageUp => {
+                ui.dive.lanes_sel = ui.dive.lanes_sel.saturating_sub(5);
+                keep_lane_sel_in_view(ui);
+                Effect::None
+            }
+            Key::PageDown => {
+                if !ctx.dive_lanes.is_empty() {
+                    ui.dive.lanes_sel = (ui.dive.lanes_sel + 5).min(ctx.dive_lanes.len() - 1);
+                }
+                keep_lane_sel_in_view(ui);
                 Effect::None
             }
             Key::Enter => {
@@ -667,6 +692,10 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 ui.dive.focus = DiveFocus::Composer;
                 Effect::None
             }
+            Key::Char('x') => match &session {
+                Some(sid) => Effect::Kill(sid.clone()),
+                None => Effect::None,
+            },
             _ => Effect::None,
         },
         DiveFocus::Stream => match key {
@@ -727,6 +756,10 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
             },
             Key::Char('c') => match &session {
                 Some(sid) => Effect::CopyTranscript(sid.clone()),
+                None => Effect::None,
+            },
+            Key::Char('x') => match &session {
+                Some(sid) => Effect::Kill(sid.clone()),
                 None => Effect::None,
             },
             Key::Char('e') => {

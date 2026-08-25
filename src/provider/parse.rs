@@ -231,11 +231,14 @@ pub fn parse_line(
                             let id = as_str(block.get("id"))
                                 .ok_or_else(|| ParseError::Missing("tool_use id".to_string()))?;
                             if name == "Agent" || name == "Task" {
+                                let sub_type =
+                                    as_str(block.get("input").and_then(|i| i.get("subagent_type")))
+                                        .unwrap_or_else(|| name.to_string());
                                 events.push(Event::SubagentStart {
                                     session: String::new(),
                                     subagent: id,
                                     parent: parent_id.clone(),
-                                    agent_type: name.to_string(),
+                                    agent_type: sub_type,
                                     ts: now,
                                 });
                             } else {
@@ -395,7 +398,7 @@ mod tests {
             panic!("expected SubagentStart")
         };
         assert_eq!(subagent, "toolu_01A");
-        assert_eq!(agent_type, "Agent");
+        assert_eq!(agent_type, "general-purpose");
 
         let parsed = parse_line(SUB_RESULT, 1000, &spawned()).unwrap();
         match parsed {

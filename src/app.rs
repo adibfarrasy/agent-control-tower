@@ -116,6 +116,11 @@ fn is_affirmative(prompt: &str) -> bool {
             | "approve"
             | "grant it"
             | "yes grant it"
+            | "try again"
+            | "retry"
+            | "retry now"
+            | "try it"
+            | "go"
     )
 }
 

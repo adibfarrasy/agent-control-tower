@@ -296,9 +296,8 @@ impl App {
                             None => (now, now, now),
                         };
 // Reserve the lane label column (up to 24) + gap + block borders (28) plus
-// room for the "  (running)"/summary suffix and right padding (14) so the
-// bars and their status text never overflow the right edge.
-let lane_w = area.width.saturating_sub(42).max(10) as usize;
+// 2 columns of right padding so the bars never touch the right edge.
+let lane_w = area.width.saturating_sub(30).max(10) as usize;
                         let (lane_rows, lane_start, lane_end) =
                             lanes(&spans, main_start, main_end, lane_now, lane_w);
                         let stream = match &self.ui.dive_session {

@@ -21,7 +21,6 @@ pub struct LaneRow {
     pub depth: usize,
     pub bar: String,
     pub running: bool,
-    pub summary: Option<String>,
     pub main: bool,
 }
 
@@ -54,6 +53,16 @@ pub fn lanes(
         .max(session_end);
     let mut out = Vec::new();
     let main_running = session_end >= now;
+    // The main lane bar stops where the main agent last went idle waiting on a
+    // still-running subagent, so it doesn't keep filling while a subagent owns
+    // the turn; it only resumes once no subagent is in flight.
+    let main_end = spans
+        .iter()
+        .filter(|s| s.end_ts.is_none())
+        .map(|s| s.start_ts)
+        .min()
+        .filter(|&ws| ws > session_start)
+        .unwrap_or(session_end);
     out.push(LaneRow {
         id: "main".into(),
         agent_type: "main agent".into(),
@@ -63,9 +72,8 @@ pub fn lanes(
             SubagentState::Merged
         },
         depth: 0,
-        bar: bar(min_start, session_start, session_end, max_end, width),
+        bar: bar(min_start, session_start, main_end, max_end, width),
         running: main_running,
-        summary: None,
         main: true,
     });
     for span in spans {
@@ -83,7 +91,6 @@ pub fn lanes(
                 width,
             ),
             running,
-            summary: span.summary.clone(),
             main: false,
         });
     }
@@ -209,13 +216,12 @@ pub fn render_dive(
 ) {
     let pending_lines = if ui.dive_pending.is_some() { 3 } else { 0 };
     let [lanes_area, stream_area, composer_area] = Layout::vertical([
-        Constraint::Length(2 + 2 + lanes_rows.len() as u16 + pending_lines),
+        Constraint::Length(2 + 1 + lanes_rows.len() as u16 + pending_lines),
         Constraint::Fill(1),
         Constraint::Length(4),
     ])
     .areas(area);
-    let mut lane_lines: Vec<Line> =
-        vec![Line::raw("swimlanes — Ctrl+G toggle focus").style(Style::default().fg(pal.dim))];
+    let mut lane_lines: Vec<Line> = Vec::new();
     // Fixed label column so every bar starts at the same x and the time axis
     // aligns with the bars (Chrome waterfall style).
     let mut max_name = 10usize;
@@ -250,27 +256,7 @@ pub fn render_dive(
         while label.chars().count() < label_w {
             label.push(' ');
         }
-        let mut line = format!("{label}{pad}{bar}", pad = " ".repeat(gap), bar = lane.bar);
-        // Reserve right padding: keep the status suffix within the block so it
-        // never clips at the border.
-        let inner_w = area.width.saturating_sub(2) as usize;
-        let remaining = inner_w.saturating_sub(line.chars().count());
-        let avail = remaining.saturating_sub(2);
-        if let Some(summary) = &lane.summary {
-            if avail > 0 {
-                let mut s = summary.clone();
-                if s.chars().count() > avail {
-                    s = format!(
-                        "{}{}",
-                        s.chars().take(avail.saturating_sub(1)).collect::<String>(),
-                        "…"
-                    );
-                }
-                line.push_str(&format!("  {s}"));
-            }
-        } else if avail >= 9 {
-            line.push_str("  (running)");
-        }
+        let line = format!("{label}{pad}{bar}", pad = " ".repeat(gap), bar = lane.bar);
         let style = if selected {
             lane_style(lane.running, lane.state, pal).add_modifier(Modifier::BOLD)
         } else {
@@ -414,6 +400,33 @@ mod tests {
         }
     }
 
+    fn last_square_col(bar: &str) -> usize {
+        let chars: Vec<char> = bar.chars().collect();
+        chars
+            .iter()
+            .enumerate()
+            .rev()
+            .find_map(|(i, &c)| (c == '■').then_some(i))
+            .unwrap_or(0)
+    }
+
+    #[test]
+    fn main_lane_stops_while_subagent_runs() {
+        // Session 0→100, a subagent runs 50→? (in flight). The main lane bar
+        // must stop at 50 instead of filling to the present.
+        let spans = vec![span("t1", 50, None, true)];
+        let (rows, start, end) = lanes(&spans, 0, 100, 100, 100);
+        assert_eq!(start, 0);
+        assert_eq!(end, 100);
+        let main = &rows[0];
+        assert!(main.main);
+        // Bar width 100: col of main end (50) → squares only in [0..=50].
+        let idx = last_square_col(&main.bar);
+        assert!(idx <= 50, "main bar overruns subagent start: {}", main.bar);
+        // Subagent lane fills to the present (100).
+        assert!(last_square_col(&rows[1].bar) >= 95);
+    }
+
     #[test]
     fn time_axis_places_tick_labels() {
         let pal = super::super::theme::palette();
@@ -460,16 +473,17 @@ mod tests {
         let lanes = lanes(&spans, 0, 100, 100, 20).0;
         assert_eq!(lanes.len(), 2);
         assert!(lanes[1].running);
-        assert!(lanes[1].summary.is_none());
         assert!(lanes[1].bar.contains('■'));
     }
 
     #[test]
-    fn merged_lane_has_summary() {
+    fn merged_lane_ends_at_end_ts() {
+        // Merged subagent 0→50; its bar stops at 50, not at the present (100).
         let spans = vec![span("t1", 0, Some(50), false)];
-        let lanes = lanes(&spans, 0, 100, 100, 20).0;
+        let lanes = lanes(&spans, 0, 100, 100, 100).0;
         assert!(!lanes[1].running);
-        assert_eq!(lanes[1].summary.as_deref(), Some("ok"));
+        let idx = last_square_col(&lanes[1].bar);
+        assert!(idx <= 50, "merged lane overruns end: {}", lanes[1].bar);
     }
 
     #[test]

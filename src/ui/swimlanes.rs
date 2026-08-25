@@ -204,14 +204,66 @@ pub const LANES_MAX_H: u16 = 6;
 /// Number of lane rows visible inside the window (minus the time axis).
 pub const LANES_VISIBLE_ROWS: usize = LANES_MAX_H as usize - 1;
 
-/// Lane label for an agent: the agent-provided name (verb noun, ≤15 chars),
-/// truncated with an ellipsis as a safety net for non-compliant names.
+/// Lane label for an agent. Short agent-written names pass through; longer
+/// descriptions are reduced to "verb noun" (e.g. "Review Task 6 btree split"
+/// → "review btree") so lanes stay readable regardless of the agent's label
+/// quality.
 fn render_lane_label(name: &str) -> String {
-    if name.chars().count() > 15 {
-        format!("{}{}", name.chars().take(14).collect::<String>(), "…")
-    } else {
-        name.to_string()
+    let n = name.trim();
+    if n.chars().count() <= 15 {
+        return n.to_string();
     }
+    let words: Vec<String> = n
+        .to_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty() && !is_stopword(w) && !is_task_marker(w))
+        .map(|w| w.to_string())
+        .collect();
+    let verb: String = words
+        .first()
+        .cloned()
+        .unwrap_or_else(|| "agent".to_string())
+        .chars()
+        .take(15)
+        .collect();
+    let noun = words.get(1).cloned().unwrap_or_default();
+    let room = 15usize.saturating_sub(verb.chars().count() + 1);
+    if room > 0 && !noun.is_empty() {
+        let noun = noun.chars().take(room).collect::<String>();
+        format!("{verb} {noun}")
+    } else {
+        verb
+    }
+}
+
+fn is_stopword(w: &str) -> bool {
+    matches!(
+        w,
+        "the"
+            | "a"
+            | "an"
+            | "to"
+            | "for"
+            | "of"
+            | "and"
+            | "in"
+            | "on"
+            | "with"
+            | "into"
+            | "from"
+            | "by"
+            | "at"
+            | "as"
+            | "this"
+            | "do"
+            | "does"
+            | "that"
+            | "it"
+    )
+}
+
+fn is_task_marker(w: &str) -> bool {
+    w == "task" || w.chars().all(|c| c.is_ascii_digit())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -225,6 +277,7 @@ pub fn render_dive(
     lane_w: usize,
     stream: &[StreamLine],
     working: bool,
+    paused: bool,
     turn_secs: u64,
     expand_details: bool,
     pal: &Palette,
@@ -420,6 +473,8 @@ pub fn render_dive(
     };
     let status_text = if ui.dive_pending.is_some() {
         "starting claude…".to_string()
+    } else if paused {
+        "⏸ paused — press p to resume".to_string()
     } else if working {
         let frame = SPINNER[(turn_secs as usize) % SPINNER.len()];
         format!("{frame} claude · working · {turn_secs}s")
@@ -473,10 +528,14 @@ mod tests {
     }
 
     #[test]
-    fn short_names_pass_through() {
+    fn lane_label_reduces_to_verb_noun() {
+        assert_eq!(
+            super::render_lane_label("Review Task 6 btree split"),
+            "review btree"
+        );
         assert_eq!(
             super::render_lane_label("Implement Task 1: crate scaffold"),
-            "Implement Task…"
+            "implement crate"
         );
         assert_eq!(super::render_lane_label("main agent"), "main agent");
     }
@@ -577,6 +636,7 @@ mod tests {
                     60,
                     &[],
                     true,
+                    false,
                     3,
                     false,
                     &super::super::theme::palette(),
@@ -677,6 +737,7 @@ mod tests {
                     100,
                     60,
                     &stream,
+                    false,
                     false,
                     0,
                     false,

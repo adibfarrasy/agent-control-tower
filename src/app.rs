@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -38,6 +38,7 @@ pub struct App {
     pub ui: UiState,
     pub cfg: Config,
     pub pids: HashMap<SessionId, u32>,
+    pub paused: HashSet<SessionId>,
     pub tailers: HashMap<String, Tailer>,
     pub pending: HashMap<PathBuf, PendingSession>,
     pub first_prompt: HashMap<SessionId, String>,
@@ -179,6 +180,7 @@ impl App {
             ui: new_ui_state(),
             cfg,
             pids: HashMap::new(),
+            paused: HashSet::new(),
             tailers: HashMap::new(),
             pending: HashMap::new(),
             first_prompt: HashMap::new(),
@@ -347,6 +349,10 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
                             lane_w,
                             &stream,
                             working,
+                            self.ui.dive_session
+                                .as_ref()
+                                .map(|sid| self.paused.contains(sid))
+                                .unwrap_or(false),
                             turn_secs,
                             self.ui.dive.expand_details,
                             &palette(),
@@ -811,6 +817,34 @@ let lane_w = area.width.saturating_sub(30).max(10) as usize;
                     self.ui.toast = Some("killed".into());
                 }
             }
+            Effect::TogglePause(s) => {
+                let paused = self.paused.remove(&s);
+                if self.is_mock() {
+                    self.ui.toast = Some(if paused {
+                        format!("resumed {s} (mock)")
+                    } else {
+                        format!("paused {s} (mock)")
+                    });
+                } else {
+                    let sig = if paused { "CONT" } else { "STOP" };
+                    let mut ok = true;
+                    if let Some(pid) = self.pids.get(&s) {
+                        let out = std::process::Command::new("kill")
+                            .arg(format!("-{sig}"))
+                            .arg(pid.to_string())
+                            .status();
+                        ok = out.is_ok() && out.unwrap().success();
+                    }
+                    if ok {
+                        if !paused {
+                            self.paused.insert(s);
+                        }
+                        self.ui.toast = Some(if paused { "resumed" } else { "paused" }.into());
+                    } else {
+                        self.ui.toast = Some("no live process to pause".into());
+                    }
+                }
+            }
             Effect::CopyTranscript(s) => {
                 let text: String = stream_lines(self.store.all(), &s)
                     .iter()
@@ -1069,6 +1103,7 @@ mod tests {
                 ..Default::default()
             },
             pids: HashMap::new(),
+            paused: HashSet::new(),
             tailers: HashMap::new(),
             pending: HashMap::new(),
             first_prompt: HashMap::new(),

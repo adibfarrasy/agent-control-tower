@@ -95,7 +95,9 @@ pub fn pid_alive(pid: u32) -> bool {
     {
         Ok(out) => {
             let s = String::from_utf8_lossy(&out.stdout);
-            !s.trim_start().starts_with('Z')
+            let st = s.trim_start();
+            // Z = zombie (finished, unreaped); T = stopped (paused by the tower).
+            !(st.starts_with('Z') || st.starts_with('T'))
         }
         Err(_) => true,
     }

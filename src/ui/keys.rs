@@ -180,6 +180,7 @@ pub enum Effect {
     ReviewLater(SessionId),
     OpenForm,
     Kill(SessionId),
+    TogglePause(SessionId),
     CopyTranscript(SessionId),
     CopyRange {
         session: SessionId,
@@ -696,6 +697,10 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
                 Some(sid) => Effect::Kill(sid.clone()),
                 None => Effect::None,
             },
+            Key::Char('p') => match &session {
+                Some(sid) => Effect::TogglePause(sid.clone()),
+                None => Effect::None,
+            },
             _ => Effect::None,
         },
         DiveFocus::Stream => match key {
@@ -760,6 +765,10 @@ fn handle_dive(ui: &mut UiState, key: &Key, ctx: &Ctx) -> Effect {
             },
             Key::Char('x') => match &session {
                 Some(sid) => Effect::Kill(sid.clone()),
+                None => Effect::None,
+            },
+            Key::Char('p') => match &session {
+                Some(sid) => Effect::TogglePause(sid.clone()),
                 None => Effect::None,
             },
             Key::Char('e') => {

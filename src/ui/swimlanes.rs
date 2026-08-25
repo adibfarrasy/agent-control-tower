@@ -216,24 +216,50 @@ fn summarize_label(desc: &str) -> String {
     }
     let words: Vec<&str> = lower
         .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|w| !w.is_empty())
+        .filter(|w| !w.is_empty() && !is_stopword(w))
         .collect();
+    let budget = 15;
     let mut slug = String::new();
     for w in words {
-        if slug.is_empty() {
-            slug.push_str(w);
-        } else if slug.chars().count() + 1 + w.chars().count() <= 15 {
-            slug.push('_');
-            slug.push_str(w);
-        } else {
+        let room = budget - slug.chars().count() - if slug.is_empty() { 0 } else { 1 };
+        if room <= 0 {
             break;
         }
+        let piece: String = w.chars().take(room).collect();
+        if !slug.is_empty() {
+            slug.push('_');
+        }
+        slug.push_str(&piece);
     }
     if slug.is_empty() {
         "agent".to_string()
     } else {
         slug
     }
+}
+
+fn is_stopword(w: &str) -> bool {
+    matches!(
+        w,
+        "the"
+            | "a"
+            | "an"
+            | "to"
+            | "for"
+            | "of"
+            | "and"
+            | "in"
+            | "on"
+            | "with"
+            | "into"
+            | "from"
+            | "by"
+            | "at"
+            | "as"
+            | "this"
+            | "do"
+            | "does"
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -465,7 +491,7 @@ mod tests {
             "agent_task12"
         );
         let slug = super::summarize_label("Refactor the authentication module");
-        assert!(slug.chars().count() <= 15, "got {slug}");
+        assert_eq!(slug, "refactor_auth");
         assert_eq!(super::summarize_label("short name"), "short_name");
     }
 

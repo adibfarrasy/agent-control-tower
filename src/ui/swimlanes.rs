@@ -204,7 +204,7 @@ const SPINNER: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 /// the first few words when no task tag is present.
 fn summarize_label(desc: &str) -> String {
     let lower = desc.to_lowercase();
-    if let Some(after) = lower.splitn(2, "task").nth(1) {
+    if let Some((_, after)) = lower.split_once("task") {
         let digits: String = after
             .chars()
             .skip_while(|c| !c.is_ascii_digit())

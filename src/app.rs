@@ -82,6 +82,25 @@ fn pattern_for_tool(tool: &str) -> Option<String> {
     }
 }
 
+/// Keyword-match the permission card text to allow patterns when no tool was
+/// reported (most cards come from the agent's own question).
+fn patterns_from_action(action: &str) -> Vec<String> {
+    let a = action.to_lowercase();
+    let mut out = Vec::new();
+    if a.contains("bash") || a.contains("run ") || a.contains("execut") || a.contains("command") {
+        out.push("Bash(*)".into());
+    }
+    if a.contains("read") || a.contains("open ") || a.contains("template") || a.contains("inspect")
+    {
+        out.push("Read".into());
+    }
+    if a.contains("write") || a.contains("edit") || a.contains("create") || a.contains("append") {
+        out.push("Edit".into());
+        out.push("Write".into());
+    }
+    out
+}
+
 fn is_affirmative(prompt: &str) -> bool {
     let p = prompt.trim().to_lowercase();
     let p = p.trim_end_matches(['.', '!', '?']);
@@ -276,9 +295,10 @@ impl App {
                             }
                             None => (now, now, now),
                         };
-                        // Reserve the lane label column (up to 24) + gap + block borders so the
-                        // bars never overflow the right edge.
-                        let lane_w = area.width.saturating_sub(28).max(10) as usize;
+// Reserve the lane label column (up to 24) + gap + block borders (28) plus
+// room for the "  (running)"/summary suffix and right padding (14) so the
+// bars and their status text never overflow the right edge.
+let lane_w = area.width.saturating_sub(42).max(10) as usize;
                         let (lane_rows, lane_start, lane_end) =
                             lanes(&spans, main_start, main_end, lane_now, lane_w);
                         let stream = match &self.ui.dive_session {
@@ -935,10 +955,18 @@ impl App {
                 // (and persist to the config file) without restarting.
                 let answered = match self.open_permission(&session) {
                     Some(perm) => {
-                        let tool_pat = perm.tool.as_deref().and_then(pattern_for_tool);
                         if is_affirmative(&prompt) {
-                            if let Some(pat) = tool_pat {
-                                self.apply_grant(Grant::Tools(vec![pat]));
+                            // Grant a real allow pattern so the retry actually
+                            // passes: prefer the reported tool, fall back to
+                            // keyword-matching the card text (many cards come
+                            // from the agent's own question, no tool attached).
+                            let mut pats: Vec<String> = Vec::new();
+                            if let Some(pat) = perm.tool.as_deref().and_then(pattern_for_tool) {
+                                pats.push(pat);
+                            }
+                            pats.extend(patterns_from_action(&perm.action));
+                            if !pats.is_empty() {
+                                self.apply_grant(Grant::Tools(pats));
                             }
                             self.resolve_permission(
                                 &session,

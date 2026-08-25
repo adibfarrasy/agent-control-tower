@@ -199,6 +199,43 @@ fn lane_style(running: bool, state: SubagentState, pal: &Palette) -> Style {
 
 const SPINNER: [&str; 8] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧"];
 
+/// Shorten a long subagent name (task description) into a compact label:
+/// "Implement Task 1: crate scaffold" → "agent_task1". Falls back to a slug of
+/// the first few words when no task tag is present.
+fn summarize_label(desc: &str) -> String {
+    let lower = desc.to_lowercase();
+    if let Some(after) = lower.splitn(2, "task").nth(1) {
+        let digits: String = after
+            .chars()
+            .skip_while(|c| !c.is_ascii_digit())
+            .take_while(|c| c.is_ascii_digit())
+            .collect();
+        if !digits.is_empty() {
+            return format!("agent_task{digits}");
+        }
+    }
+    let words: Vec<&str> = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut slug = String::new();
+    for w in words {
+        if slug.is_empty() {
+            slug.push_str(w);
+        } else if slug.chars().count() + 1 + w.chars().count() <= 15 {
+            slug.push('_');
+            slug.push_str(w);
+        } else {
+            break;
+        }
+    }
+    if slug.is_empty() {
+        "agent".to_string()
+    } else {
+        slug
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn render_dive(
     frame: &mut Frame,
@@ -252,19 +289,13 @@ pub fn render_dive(
         let indent = "  ".repeat(lane.depth);
         let selected = ui.dive.focus == DiveFocus::Lanes && ui.dive.lanes_sel == i;
         let arrow = if selected { "▸" } else { " " };
-        // Truncate long subagent names (task descriptions) to the label column.
-        let mut name = lane.agent_type.clone();
-        let name_max = name_w.saturating_sub(2 + lane.depth * 2);
-        let name_max = name_max.min(15);
-        if name.chars().count() > name_max {
-            name = format!(
-                "{}{}",
-                name.chars()
-                    .take(name_max.saturating_sub(1))
-                    .collect::<String>(),
-                "…"
-            );
-        }
+        // Summarize long subagent names (task descriptions) into a compact
+        // label; short names (main agent, subagent types) pass through.
+        let name = if lane.agent_type.chars().count() > 15 {
+            summarize_label(&lane.agent_type)
+        } else {
+            lane.agent_type.clone()
+        };
         let mut label = format!("{indent}{arrow} {name}");
         while label.chars().count() < label_w {
             label.push(' ');
@@ -421,6 +452,21 @@ mod tests {
             .rev()
             .find_map(|(i, &c)| (c == '■').then_some(i))
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn summarize_label_compacts_task_descriptions() {
+        assert_eq!(
+            super::summarize_label("Implement Task 1: crate scaffold"),
+            "agent_task1"
+        );
+        assert_eq!(
+            super::summarize_label("Run the test suite for Task 12"),
+            "agent_task12"
+        );
+        let slug = super::summarize_label("Refactor the authentication module");
+        assert!(slug.chars().count() <= 15, "got {slug}");
+        assert_eq!(super::summarize_label("short name"), "short_name");
     }
 
     #[test]

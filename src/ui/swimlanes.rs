@@ -255,6 +255,7 @@ pub fn render_dive(
         // Truncate long subagent names (task descriptions) to the label column.
         let mut name = lane.agent_type.clone();
         let name_max = name_w.saturating_sub(2 + lane.depth * 2);
+        let name_max = name_max.min(15);
         if name.chars().count() > name_max {
             name = format!(
                 "{}{}",
